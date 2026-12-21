@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --surface-950: #0c0f14;
+  --surface-900: #11161e;
+  --surface-850: #161c26;
+  --surface-800: #1c2431;
+  --surface-750: #232d3d;
+  --surface-700: #2b3749;
+
+  --ink-50: #f8fafc;
+  --ink-100: #e2e8f0;
+  --ink-200: #cbd5e1;
+  --ink-300: #94a3b8;
+  --ink-400: #64748b;
+  --ink-500: #475569;
+
+  --border-subtle: #1f2937;
+  --border-strong: #334155;
+  --scrollbar-thumb: #2b3749;
+  --scrollbar-thumb-hover: #475569;
+}
+
+:root.light {
+  color-scheme: light;
+  --surface-950: #ffffff;
+  --surface-900: #f8fafc;
+  --surface-850: #f1f5f9;
+  --surface-800: #e2e8f0;
+  --surface-750: #cbd5e1;
+  --surface-700: #94a3b8;
+
+  --ink-50: #0f172a;
+  --ink-100: #1e293b;
+  --ink-200: #334155;
+  --ink-300: #475569;
+  --ink-400: #64748b;
+  --ink-500: #94a3b8;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
+}
+
+@theme {
+  --color-surface-950: var(--surface-950);
+  --color-surface-900: var(--surface-900);
+  --color-surface-850: var(--surface-850);
+  --color-surface-800: var(--surface-800);
+  --color-surface-750: var(--surface-750);
+  --color-surface-700: var(--surface-700);
+
+  --color-ink-50: var(--ink-50);
+  --color-ink-100: var(--ink-100);
+  --color-ink-200: var(--ink-200);
+  --color-ink-300: var(--ink-300);
+  --color-ink-400: var(--ink-400);
+  --color-ink-500: var(--ink-500);
+
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    background-color: var(--surface-950);
+    color: var(--ink-100);
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--border-subtle);
+  }
+}
+
+/* Light-mode readability adjustments for semantic pastel badge text */
+:root.light .text-sky-300 {
+  color: #0369a1;
+}
+:root.light .text-sky-200 {
+  color: #075985;
+}
+:root.light .text-emerald-300 {
+  color: #047857;
+}
+:root.light .text-emerald-200 {
+  color: #065f46;
+}
+:root.light .text-amber-300 {
+  color: #b45309;
+}
+:root.light .text-amber-200 {
+  color: #92400e;
+}
+:root.light .text-red-300 {
+  color: #b91c1c;
+}
+:root.light .text-red-200 {
+  color: #991b1b;
+}
+:root.light .text-red-100 {
+  color: #7f1d1d;
+}
+
+/* Crisp IDE scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Pane split resizers */
+.pane-resizer-y {
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.pane-resizer-y:hover,
+.pane-resizer-y[data-dragging="true"] {
+  background: rgba(56, 189, 248, 0.45);
+}
+
+.pane-resizer-x {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.pane-resizer-x:hover,
+.pane-resizer-x[data-dragging="true"] {
+  background: rgba(56, 189, 248, 0.45);
+}
+
+/* Data grid column width drag handle */
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  z-index: 2;
+}
+.col-resizer:hover,
+.col-resizer[data-resizing="true"] {
+  background: rgba(56, 189, 248, 0.55);
+}

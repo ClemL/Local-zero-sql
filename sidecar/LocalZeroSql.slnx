@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj" />
+  <Project Path="LocalZeroSql.Engine/LocalZeroSql.Engine.csproj" />
+</Solution>

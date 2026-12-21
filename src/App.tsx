@@ -1,0 +1,1130 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, PanelBottomOpen } from "lucide-react";
+import { ConnectionBar } from "./components/ConnectionBar";
+import { ConnectionModal } from "./components/ConnectionModal";
+import { HistoryDrawer } from "./components/HistoryDrawer";
+import { QueryEditor, type QueryEditorHandle } from "./components/QueryEditor";
+import { ResultsPane } from "./components/ResultsPane";
+import { Sidebar } from "./components/Sidebar";
+import { SnippetPalette } from "./components/SnippetPalette";
+import {
+  openSqlScriptFromDisk,
+  pickStreamingExportPath,
+  saveSqlScriptToDisk,
+} from "./lib/export";
+import {
+  cancelQuery,
+  closeSession,
+  deleteConnection,
+  executeQuery,
+  exportQueryToFile,
+  fetchDatabases,
+  fetchEstimatedPlan,
+  getSidecarHealth,
+  isTauriRuntime,
+  listConnections,
+} from "./lib/ipc";
+import type {
+  DatabaseNode,
+  QueryHistoryEntry,
+  QueryTab,
+  SavedConnectionSummary,
+  SidecarHealth,
+  ThemeMode,
+} from "./types";
+
+const MAX_HISTORY_ENTRIES = 200;
+const THEME_STORAGE_KEY = "localzerosql.theme";
+const FONT_SIZE_STORAGE_KEY = "localzerosql.editorFontSize";
+
+const INITIAL_SQL = `-- LocalZeroSQL (Zero-Egress T-SQL Client)
+-- F5 / Ctrl+Enter: Execute   | Shift+F5: Cancel    | Ctrl+L: Estimated Plan
+-- Ctrl+R: Toggle Results     | Ctrl+O / S: Files   | Ctrl+Shift+P: DBA Snippets
+SELECT
+    @@SERVERNAME AS ServerName,
+    DB_NAME() AS CurrentDatabase,
+    SUSER_SNAME() AS AuthenticatedPrincipal,
+    SYSUTCDATETIME() AS UtcNow;
+`;
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return "dark";
+}
+
+function loadInitialFontSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(FONT_SIZE_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 10 && raw <= 22) return raw;
+  } catch {
+    // Ignore
+  }
+  return 13;
+}
+
+function createTab(
+  title: string,
+  connectionId: string | null,
+  sql = "",
+  opts?: { databaseOverride?: string | null; filePath?: string | null }
+): QueryTab {
+  return {
+    id: crypto.randomUUID(),
+    title,
+    sql,
+    savedSql: sql,
+    filePath: opts?.filePath ?? null,
+    connectionId,
+    databaseOverride: opts?.databaseOverride ?? null,
+    readOnlyOverride: null,
+    usePinnedSession: false,
+    openTransactionCount: 0,
+    includeStatistics: false,
+    commandTimeoutSeconds: 0,
+    maxRowsPerResultSet: 100_000,
+    isRunning: false,
+    runningStartedAt: null,
+    activeQueryId: null,
+    lastResult: null,
+    lastPlan: null,
+    lastError: null,
+  };
+}
+
+interface PendingDangerousExecution {
+  tabId: string;
+  connectionId: string;
+  sql: string;
+  warning: string;
+}
+
+export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
+  const [editorFontSize, setEditorFontSize] = useState<number>(loadInitialFontSize);
+
+  const [connections, setConnections] = useState<SavedConnectionSummary[]>([]);
+  const [tabs, setTabs] = useState<QueryTab[]>(() => [
+    createTab("Query 1", null, INITIAL_SQL),
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
+  const tabCounterRef = useRef(2);
+
+  const [databasesByConn, setDatabasesByConn] = useState<
+    Record<string, DatabaseNode[]>
+  >({});
+  const [loadingDatabasesFor, setLoadingDatabasesFor] = useState<string | null>(
+    null
+  );
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(276);
+  const [resultsOpen, setResultsOpen] = useState(true);
+  const [editorHeightPct, setEditorHeightPct] = useState(54);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingConnId, setEditingConnId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [history, setHistory] = useState<QueryHistoryEntry[]>([]);
+  const [pendingDanger, setPendingDanger] =
+    useState<PendingDangerousExecution | null>(null);
+
+  const [sidecarHealth, setSidecarHealth] = useState<SidecarHealth | null>(null);
+  const [hostNotice, setHostNotice] = useState<string | null>(null);
+
+  const editorRef = useRef<QueryEditorHandle | null>(null);
+  const mainSplitRef = useRef<HTMLDivElement | null>(null);
+
+  // Apply Dark / Light root class & persist preference locally (non-secret UI setting)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "light") {
+      root.classList.remove("dark");
+      root.classList.add("light");
+    } else {
+      root.classList.remove("light");
+      root.classList.add("dark");
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FONT_SIZE_STORAGE_KEY, String(editorFontSize));
+    } catch {
+      // Ignore
+    }
+  }, [editorFontSize]);
+
+  const connectionsById = useMemo(() => {
+    const map: Record<string, SavedConnectionSummary> = {};
+    for (const c of connections) {
+      map[c.id] = c;
+    }
+    return map;
+  }, [connections]);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId]
+  );
+
+  const activeConnection = activeTab.connectionId
+    ? connectionsById[activeTab.connectionId] ?? null
+    : null;
+
+  const activeDatabase =
+    activeTab.databaseOverride ?? activeConnection?.initialCatalog ?? "";
+
+  const effectiveReadOnly =
+    activeTab.readOnlyOverride ?? activeConnection?.readOnly ?? false;
+
+  const isDirty = activeTab.sql !== activeTab.savedSql;
+
+  const activeErrorMessages = useMemo(
+    () =>
+      (activeTab.lastResult?.messages ?? []).filter(
+        (m) => m.severity === "error"
+      ),
+    [activeTab.lastResult]
+  );
+
+  const refreshConnections = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setHostNotice(
+        "Running in browser preview mode — launch via `npm run tauri dev` for Windows Credential Manager & local .NET 10 SQL execution."
+      );
+      return;
+    }
+
+    try {
+      const [conns, health] = await Promise.all([
+        listConnections(),
+        getSidecarHealth().catch(() => null),
+      ]);
+      setConnections(conns);
+      if (health) {
+        setSidecarHealth(health);
+      }
+      if (conns.length > 0) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.connectionId ? t : { ...t, connectionId: conns[0].id }
+          )
+        );
+      }
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshConnections();
+  }, [refreshConnections]);
+
+  // Lazily fetch available databases for the active connection
+  useEffect(() => {
+    if (!activeConnection || !isTauriRuntime()) return;
+    if (databasesByConn[activeConnection.id]) return;
+
+    const connId = activeConnection.id;
+    setLoadingDatabasesFor(connId);
+    void fetchDatabases(connId)
+      .then((dbs) => {
+        setDatabasesByConn((prev) => ({ ...prev, [connId]: dbs }));
+      })
+      .catch(() => {
+        // Gracefully fall back to connection string InitialCatalog
+      })
+      .finally(() => {
+        setLoadingDatabasesFor((curr) => (curr === connId ? null : curr));
+      });
+  }, [activeConnection?.id, databasesByConn]);
+
+  const updateTab = useCallback(
+    (tabId: string, updater: (t: QueryTab) => QueryTab) => {
+      setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+    },
+    []
+  );
+
+  const pushHistory = useCallback((entry: QueryHistoryEntry) => {
+    setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ENTRIES));
+  }, []);
+
+  const releasePinnedSessionIfOpen = useCallback((tab: QueryTab) => {
+    if (tab.usePinnedSession && isTauriRuntime()) {
+      void closeSession(tab.id).catch(() => {});
+    }
+  }, []);
+
+  const handleSelectConnection = (connId: string) => {
+    releasePinnedSessionIfOpen(activeTab);
+    updateTab(activeTab.id, (t) => ({
+      ...t,
+      connectionId: connId,
+      databaseOverride: null,
+      readOnlyOverride: null,
+      openTransactionCount: 0,
+    }));
+  };
+
+  const handleSelectDatabase = (dbName: string) => {
+    releasePinnedSessionIfOpen(activeTab);
+    updateTab(activeTab.id, (t) => ({
+      ...t,
+      databaseOverride: dbName,
+      openTransactionCount: 0,
+    }));
+  };
+
+  const handleTogglePinnedSession = () => {
+    if (activeTab.usePinnedSession) {
+      if (
+        activeTab.openTransactionCount > 0 &&
+        !window.confirm(
+          `This tab has ${activeTab.openTransactionCount} open transaction(s). Unpinning will close the session and ROLL BACK uncommitted changes. Continue?`
+        )
+      ) {
+        return;
+      }
+      releasePinnedSessionIfOpen(activeTab);
+      updateTab(activeTab.id, (t) => ({
+        ...t,
+        usePinnedSession: false,
+        openTransactionCount: 0,
+      }));
+    } else {
+      updateTab(activeTab.id, (t) => ({
+        ...t,
+        usePinnedSession: true,
+      }));
+    }
+  };
+
+  const handleSavedConnection = (saved: SavedConnectionSummary) => {
+    setConnections((prev) => {
+      const exists = prev.some((c) => c.id === saved.id);
+      const next = exists
+        ? prev.map((c) => (c.id === saved.id ? saved : c))
+        : [...prev, saved];
+      return next.sort((a, b) => a.name.localeCompare(b.name));
+    });
+    setDatabasesByConn((prev) => {
+      const copy = { ...prev };
+      delete copy[saved.id];
+      return copy;
+    });
+    updateTab(activeTab.id, (t) => ({
+      ...t,
+      connectionId: saved.id,
+      databaseOverride: null,
+      readOnlyOverride: null,
+      openTransactionCount: 0,
+    }));
+  };
+
+  const handleDeleteConnection = async (id: string) => {
+    const conn = connectionsById[id];
+    if (!conn) return;
+    if (
+      !window.confirm(
+        `Delete saved connection "${conn.name}" from Credential Manager?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await deleteConnection(id);
+      setConnections((prev) => prev.filter((c) => c.id !== id));
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.connectionId === id) {
+            releasePinnedSessionIfOpen(t);
+            return {
+              ...t,
+              connectionId: null,
+              databaseOverride: null,
+              usePinnedSession: false,
+              openTransactionCount: 0,
+            };
+          }
+          return t;
+        })
+      );
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAddTab = useCallback(() => {
+    const next = createTab(
+      `Query ${tabCounterRef.current++}`,
+      activeTab.connectionId,
+      "",
+      { databaseOverride: activeTab.databaseOverride }
+    );
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+  }, [activeTab.connectionId, activeTab.databaseOverride]);
+
+  const handleOpenSqlInNewTab = useCallback(
+    (title: string, sql: string, opts?: { filePath?: string | null }) => {
+      const next = createTab(title, activeTab.connectionId, sql, {
+        databaseOverride: activeTab.databaseOverride,
+        filePath: opts?.filePath ?? null,
+      });
+      setTabs((prev) => [...prev, next]);
+      setActiveTabId(next.id);
+    },
+    [activeTab.connectionId, activeTab.databaseOverride]
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      setTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const target = prev.find((t) => t.id === tabId);
+        if (target) {
+          releasePinnedSessionIfOpen(target);
+        }
+        const idx = prev.findIndex((t) => t.id === tabId);
+        const filtered = prev.filter((t) => t.id !== tabId);
+        if (tabId === activeTabId) {
+          const fallback = filtered[Math.max(0, idx - 1)];
+          setActiveTabId(fallback.id);
+        }
+        return filtered;
+      });
+    },
+    [activeTabId, releasePinnedSessionIfOpen]
+  );
+
+  const handleOpenSqlFile = useCallback(async () => {
+    try {
+      const res = await openSqlScriptFromDisk();
+      if (res.opened && res.content !== undefined) {
+        handleOpenSqlInNewTab(res.name || "script.sql", res.content, {
+          filePath: res.path ?? null,
+        });
+      }
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [handleOpenSqlInNewTab]);
+
+  const handleSaveSqlFile = useCallback(async () => {
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab) return;
+    try {
+      const defaultName = tab.title.endsWith(".sql")
+        ? tab.title
+        : `${tab.title.replace(/\s+/g, "_").toLowerCase()}.sql`;
+      const res = await saveSqlScriptToDisk(tab.sql, tab.filePath, defaultName);
+      if (res.saved) {
+        updateTab(tab.id, (t) => ({
+          ...t,
+          title: res.name || t.title,
+          filePath: res.path ?? t.filePath,
+          savedSql: t.sql,
+        }));
+      }
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [tabs, activeTabId, updateTab]);
+
+  const runExecuteInternal = useCallback(
+    async (
+      tab: QueryTab,
+      sqlToRun: string,
+      confirmDangerousWrite: boolean
+    ) => {
+      if (!tab.connectionId) return;
+      const conn = connectionsById[tab.connectionId];
+      const queryId = crypto.randomUUID();
+      const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
+      const dbOverride = tab.databaseOverride ?? null;
+
+      setResultsOpen(true);
+      updateTab(tab.id, (t) => ({
+        ...t,
+        isRunning: true,
+        runningStartedAt: Date.now(),
+        activeQueryId: queryId,
+        lastError: null,
+      }));
+
+      try {
+        const res = await executeQuery({
+          queryId,
+          connectionId: tab.connectionId,
+          sql: sqlToRun,
+          readOnly,
+          commandTimeoutSeconds: tab.commandTimeoutSeconds,
+          maxRowsPerResultSet: tab.maxRowsPerResultSet,
+          databaseOverride: dbOverride,
+          includeStatistics: tab.includeStatistics,
+          confirmDangerousWrite,
+          sessionId: tab.usePinnedSession ? tab.id : null,
+          usePinnedSession: tab.usePinnedSession,
+        });
+
+        if (res.requiresDangerousWriteConfirmation && !confirmDangerousWrite) {
+          updateTab(tab.id, (t) => ({
+            ...t,
+            isRunning: false,
+            runningStartedAt: null,
+            activeQueryId: null,
+          }));
+          setPendingDanger({
+            tabId: tab.id,
+            connectionId: tab.connectionId,
+            sql: sqlToRun,
+            warning:
+              res.dangerousWriteWarning ??
+              "Detected UPDATE or DELETE without a WHERE clause.",
+          });
+          return;
+        }
+
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          activeQueryId: null,
+          openTransactionCount: res.openTransactionCount ?? 0,
+          lastResult: res,
+          lastError: null,
+        }));
+
+        const totalRows = res.resultSets.reduce(
+          (sum, rs) => sum + rs.rows.length,
+          res.totalRowsAffected
+        );
+        const hasError = res.messages.some((m) => m.severity === "error");
+        pushHistory({
+          id: queryId,
+          timestamp: new Date().toLocaleTimeString(),
+          connectionId: tab.connectionId,
+          connectionName: conn?.name ?? "Unknown",
+          environment: conn?.environment ?? "dev",
+          database: dbOverride || conn?.initialCatalog || "",
+          sql: sqlToRun,
+          elapsedMs: res.elapsedMs,
+          rowCount: totalRows,
+          status: res.blockedByReadOnlyGuard
+            ? "blocked"
+            : res.cancelled
+              ? "cancelled"
+              : hasError
+                ? "error"
+                : "ok",
+        });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          activeQueryId: null,
+          lastError: errMsg,
+        }));
+        pushHistory({
+          id: queryId,
+          timestamp: new Date().toLocaleTimeString(),
+          connectionId: tab.connectionId,
+          connectionName: conn?.name ?? "Unknown",
+          environment: conn?.environment ?? "dev",
+          database: dbOverride || conn?.initialCatalog || "",
+          sql: sqlToRun,
+          elapsedMs: 0,
+          rowCount: 0,
+          status: "error",
+        });
+      }
+    },
+    [connectionsById, updateTab, pushHistory]
+  );
+
+  const handleExecute = useCallback(
+    async (sqlOverride?: string) => {
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab || tab.isRunning) return;
+      if (!tab.connectionId) {
+        setModalOpen(true);
+        setEditingConnId(null);
+        return;
+      }
+
+      const sqlToRun =
+        sqlOverride ?? editorRef.current?.getExecutionSql() ?? tab.sql;
+      await runExecuteInternal(tab, sqlToRun, false);
+    },
+    [tabs, activeTabId, runExecuteInternal]
+  );
+
+  const handleStreamExport = useCallback(
+    async (format: "csv" | "json") => {
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab || tab.isRunning) return;
+      if (!tab.connectionId) {
+        setModalOpen(true);
+        setEditingConnId(null);
+        return;
+      }
+
+      try {
+        const outputPath = await pickStreamingExportPath(
+          format,
+          tab.title.replace(/\s+/g, "_").replace(/\.sql$/i, "").toLowerCase()
+        );
+        if (!outputPath) return;
+
+        const sqlToRun = editorRef.current?.getExecutionSql() ?? tab.sql;
+        const queryId = crypto.randomUUID();
+        const conn = connectionsById[tab.connectionId];
+        const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
+
+        setResultsOpen(true);
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: true,
+          runningStartedAt: Date.now(),
+          activeQueryId: queryId,
+          lastError: null,
+        }));
+
+        const exp = await exportQueryToFile({
+          queryId,
+          connectionId: tab.connectionId,
+          sql: sqlToRun,
+          outputPath,
+          format,
+          readOnly,
+          commandTimeoutSeconds: tab.commandTimeoutSeconds,
+          databaseOverride: tab.databaseOverride ?? null,
+        });
+
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          activeQueryId: null,
+          lastResult: {
+            queryId,
+            resultSets: [],
+            messages: [
+              {
+                severity: exp.success ? "info" : "error",
+                text: exp.success
+                  ? `Streamed ${exp.rowsExported.toLocaleString()} row(s) directly to ${exp.outputPath} in ${exp.elapsedMs} ms (O(1) RAM).`
+                  : exp.errorMessage || "Streaming export failed.",
+              },
+            ],
+            elapsedMs: exp.elapsedMs,
+            totalRowsAffected: 0,
+            cancelled: !!exp.cancelled,
+            blockedByReadOnlyGuard: exp.blockedByReadOnlyGuard,
+            guardReason: exp.guardReason,
+          },
+        }));
+      } catch (err) {
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          activeQueryId: null,
+          lastError: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    },
+    [tabs, activeTabId, connectionsById, updateTab]
+  );
+
+  const handleEstimatedPlan = useCallback(
+    async (sqlOverride?: string) => {
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab || tab.isRunning) return;
+      if (!tab.connectionId) {
+        setModalOpen(true);
+        setEditingConnId(null);
+        return;
+      }
+
+      const sqlToRun =
+        sqlOverride ?? editorRef.current?.getExecutionSql() ?? tab.sql;
+      setResultsOpen(true);
+      updateTab(tab.id, (t) => ({
+        ...t,
+        isRunning: true,
+        runningStartedAt: Date.now(),
+        lastError: null,
+      }));
+
+      try {
+        const plan = await fetchEstimatedPlan({
+          connectionId: tab.connectionId,
+          sql: sqlToRun,
+          databaseOverride: tab.databaseOverride ?? null,
+        });
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          lastPlan: plan,
+          lastError: null,
+        }));
+      } catch (err) {
+        updateTab(tab.id, (t) => ({
+          ...t,
+          isRunning: false,
+          runningStartedAt: null,
+          lastError: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    },
+    [tabs, activeTabId, updateTab]
+  );
+
+  const handleCancel = useCallback(async () => {
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab?.isRunning || !tab.activeQueryId) return;
+    try {
+      await cancelQuery(tab.activeQueryId);
+    } catch {
+      // Best-effort cancellation
+    }
+  }, [tabs, activeTabId]);
+
+  // Global SSMS keyboard shortcuts + Editor font zoom (Ctrl+ / Ctrl- / Ctrl+0)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+
+      if (e.shiftKey && key === "p") {
+        e.preventDefault();
+        setSnippetsOpen((o) => !o);
+        return;
+      }
+      if (key === "=" || key === "+") {
+        e.preventDefault();
+        setEditorFontSize((s) => Math.min(22, s + 1));
+      } else if (key === "-") {
+        e.preventDefault();
+        setEditorFontSize((s) => Math.max(10, s - 1));
+      } else if (key === "0") {
+        e.preventDefault();
+        setEditorFontSize(13);
+      } else if (key === "n") {
+        e.preventDefault();
+        handleAddTab();
+      } else if (key === "w") {
+        e.preventDefault();
+        handleCloseTab(activeTabId);
+      } else if (key === "r") {
+        e.preventDefault();
+        setResultsOpen((o) => !o);
+      } else if (key === "o") {
+        e.preventDefault();
+        void handleOpenSqlFile();
+      } else if (key === "s") {
+        e.preventDefault();
+        void handleSaveSqlFile();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeTabId,
+    handleAddTab,
+    handleCloseTab,
+    handleOpenSqlFile,
+    handleSaveSqlFile,
+  ]);
+
+  const startVerticalResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = mainSplitRef.current;
+    if (!container) return;
+
+    const onMove = (ev: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+      setEditorHeightPct(Math.max(20, Math.min(82, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const startHorizontalResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+
+    const onMove = (ev: MouseEvent) => {
+      const next = startW + (ev.clientX - startX);
+      setSidebarWidth(Math.max(210, Math.min(480, next)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const pendingDangerConn = pendingDanger
+    ? connectionsById[pendingDanger.connectionId]
+    : null;
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-surface-950 text-ink-100 overflow-hidden">
+      <ConnectionBar
+        connections={connections}
+        activeConnection={activeConnection}
+        databases={activeConnection ? databasesByConn[activeConnection.id] ?? [] : []}
+        activeDatabase={activeDatabase}
+        loadingDatabases={
+          !!activeConnection && loadingDatabasesFor === activeConnection.id
+        }
+        effectiveReadOnly={effectiveReadOnly}
+        usePinnedSession={activeTab.usePinnedSession}
+        openTransactionCount={activeTab.openTransactionCount}
+        includeStatistics={activeTab.includeStatistics}
+        isRunning={activeTab.isRunning}
+        isDirty={isDirty}
+        sidebarOpen={sidebarOpen}
+        historyCount={history.length}
+        historyOpen={historyOpen}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onToggleSidebar={() => setSidebarOpen((o) => !o)}
+        onSelectConnection={handleSelectConnection}
+        onSelectDatabase={handleSelectDatabase}
+        onNewConnection={() => {
+          setEditingConnId(null);
+          setModalOpen(true);
+        }}
+        onEditConnection={(id) => {
+          setEditingConnId(id);
+          setModalOpen(true);
+        }}
+        onOpenSqlFile={() => void handleOpenSqlFile()}
+        onSaveSqlFile={() => void handleSaveSqlFile()}
+        onOpenSnippets={() => setSnippetsOpen(true)}
+        onToggleHistory={() => setHistoryOpen((o) => !o)}
+        onTogglePinnedSession={handleTogglePinnedSession}
+        onToggleStatistics={() =>
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            includeStatistics: !t.includeStatistics,
+          }))
+        }
+        onToggleReadOnly={() =>
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            readOnlyOverride: !effectiveReadOnly,
+          }))
+        }
+        onEstimatedPlan={() => void handleEstimatedPlan()}
+        onStreamExport={(fmt) => void handleStreamExport(fmt)}
+        onExecute={() => void handleExecute()}
+        onCancel={() => void handleCancel()}
+      />
+
+      {hostNotice && (
+        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-[11px] flex items-center justify-between shrink-0">
+          <span>{hostNotice}</span>
+          <button
+            type="button"
+            onClick={() => setHostNotice(null)}
+            className="text-amber-300 hover:text-amber-100 ml-4"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Workspace Body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {sidebarOpen && (
+          <>
+            <div style={{ width: `${sidebarWidth}px` }} className="shrink-0 h-full">
+              <Sidebar
+                connections={connections}
+                activeConnection={activeConnection}
+                activeDatabase={activeTab.databaseOverride}
+                onSelectConnection={handleSelectConnection}
+                onNewConnection={() => {
+                  setEditingConnId(null);
+                  setModalOpen(true);
+                }}
+                onEditConnection={(id) => {
+                  setEditingConnId(id);
+                  setModalOpen(true);
+                }}
+                onDeleteConnection={(id) => void handleDeleteConnection(id)}
+                onInsertSql={(snippet) => editorRef.current?.insertAtCursor(snippet)}
+                onOpenSqlInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
+              />
+            </div>
+            <div
+              onMouseDown={startHorizontalResize}
+              className="pane-resizer-x shrink-0"
+              title="Drag to resize Object Explorer"
+            />
+          </>
+        )}
+
+        {/* Right Split: Query Editor (top) + Results Pane (bottom, toggleable via Ctrl+R) */}
+        <main
+          ref={mainSplitRef}
+          className="flex-1 min-w-0 h-full flex flex-col overflow-hidden"
+        >
+          <div
+            style={{ height: resultsOpen ? `${editorHeightPct}%` : "100%" }}
+            className="min-h-0 shrink-0"
+          >
+            <QueryEditor
+              ref={editorRef}
+              tabs={tabs}
+              activeTabId={activeTab.id}
+              connectionsById={connectionsById}
+              theme={theme}
+              fontSize={editorFontSize}
+              errorMessages={activeErrorMessages}
+              onSelectTab={setActiveTabId}
+              onAddTab={handleAddTab}
+              onCloseTab={handleCloseTab}
+              onChangeSql={(tabId, sql) =>
+                updateTab(tabId, (t) => ({ ...t, sql }))
+              }
+              onExecute={(sqlOverride) => void handleExecute(sqlOverride)}
+              onEstimatedPlan={(sqlOverride) =>
+                void handleEstimatedPlan(sqlOverride)
+              }
+              onCancel={() => void handleCancel()}
+              onToggleResults={() => setResultsOpen((o) => !o)}
+              onOpenSqlFile={() => void handleOpenSqlFile()}
+              onSaveSqlFile={() => void handleSaveSqlFile()}
+              onOpenSnippets={() => setSnippetsOpen(true)}
+            />
+          </div>
+
+          {resultsOpen && (
+            <>
+              <div
+                onMouseDown={startVerticalResize}
+                className="pane-resizer-y shrink-0"
+                title="Drag to resize Editor / Results panes"
+              />
+              <div className="flex-1 min-h-0">
+                <ResultsPane
+                  isRunning={activeTab.isRunning}
+                  runningStartedAt={activeTab.runningStartedAt}
+                  result={activeTab.lastResult}
+                  plan={activeTab.lastPlan}
+                  error={activeTab.lastError}
+                  onJumpToLine={(ln) => editorRef.current?.revealLine(ln)}
+                />
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Compact Desktop Status Bar with Font Zoom, Timeout, Max Rows */}
+      <footer className="h-7 px-3 bg-surface-900 border-t border-border-subtle flex items-center justify-between gap-3 text-[11px] text-ink-400 select-none shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="truncate">
+            {activeConnection
+              ? `${activeConnection.name} (${activeConnection.dataSource}${
+                  activeDatabase ? ` / ${activeDatabase}` : ""
+                })`
+              : "Disconnected"}
+          </span>
+          {activeTab.usePinnedSession && (
+            <span className="text-sky-400 font-mono text-[10px] shrink-0">
+              Pinned Session
+            </span>
+          )}
+          {!resultsOpen && (
+            <button
+              type="button"
+              onClick={() => setResultsOpen(true)}
+              className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 shrink-0"
+            >
+              <PanelBottomOpen className="w-3 h-3" />
+              Show Results (Ctrl+R)
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0 font-mono text-[10.5px]">
+          <button
+            type="button"
+            onClick={() => setEditorFontSize(13)}
+            title="Editor font size (Ctrl+ / Ctrl- to zoom, click or Ctrl+0 to reset)"
+            className="text-ink-400 hover:text-ink-200 transition-colors"
+          >
+            {editorFontSize}px
+          </button>
+
+          <label className="inline-flex items-center gap-1 text-ink-400">
+            <span>Timeout:</span>
+            <select
+              aria-label="Command Timeout Seconds"
+              value={activeTab.commandTimeoutSeconds}
+              onChange={(e) =>
+                updateTab(activeTab.id, (t) => ({
+                  ...t,
+                  commandTimeoutSeconds: Number(e.target.value),
+                }))
+              }
+              className="bg-surface-950 border border-border-subtle rounded px-1 py-0.2 text-[10.5px] text-ink-200 focus:outline-none focus:border-sky-500"
+            >
+              <option value={0}>None</option>
+              <option value={15}>15s</option>
+              <option value={30}>30s</option>
+              <option value={60}>60s</option>
+              <option value={300}>5m</option>
+            </select>
+          </label>
+
+          <label className="inline-flex items-center gap-1 text-ink-400">
+            <span>Max Rows:</span>
+            <select
+              aria-label="Max Rows Per Result Set"
+              value={activeTab.maxRowsPerResultSet}
+              onChange={(e) =>
+                updateTab(activeTab.id, (t) => ({
+                  ...t,
+                  maxRowsPerResultSet: Number(e.target.value),
+                }))
+              }
+              className="bg-surface-950 border border-border-subtle rounded px-1 py-0.2 text-[10.5px] text-ink-200 focus:outline-none focus:border-sky-500"
+            >
+              <option value={1_000}>1,000</option>
+              <option value={10_000}>10,000</option>
+              <option value={50_000}>50,000</option>
+              <option value={100_000}>100,000</option>
+              <option value={500_000}>500,000</option>
+            </select>
+          </label>
+
+          <span className="hidden lg:inline text-ink-500 border-l border-border-subtle pl-3">
+            {sidecarHealth
+              ? `${sidecarHealth.runtime} • SqlClient ${sidecarHealth.sqlClientVersion}`
+              : "Zero-Egress Desktop Mode"}
+          </span>
+        </div>
+      </footer>
+
+      <ConnectionModal
+        open={modalOpen}
+        editingConnectionId={editingConnId}
+        onClose={() => setModalOpen(false)}
+        onSaved={handleSavedConnection}
+      />
+
+      <HistoryDrawer
+        open={historyOpen}
+        entries={history}
+        onClose={() => setHistoryOpen(false)}
+        onOpenInTab={(entry) => {
+          handleOpenSqlInNewTab(`History ${entry.timestamp}`, entry.sql);
+          setHistoryOpen(false);
+        }}
+        onClear={() => setHistory([])}
+      />
+
+      <SnippetPalette
+        open={snippetsOpen}
+        onClose={() => setSnippetsOpen(false)}
+        onInsertAtCursor={(sql) => editorRef.current?.insertAtCursor(sql)}
+        onOpenInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
+      />
+
+      {/* Dangerous Write (Missing WHERE) Confirmation Modal */}
+      {pendingDanger && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            className="w-full max-w-lg rounded-lg bg-surface-900 border border-red-500/50 shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-3.5 bg-red-500/15 border-b border-red-500/35 flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+              <div>
+                <h2 className="text-sm font-semibold text-red-100">
+                  Unfiltered Write Statement Detected
+                </h2>
+                {pendingDangerConn && (
+                  <p className="text-[11px] text-red-200/80">
+                    Target:{" "}
+                    <strong className="uppercase">
+                      [{pendingDangerConn.environment}]
+                    </strong>{" "}
+                    {pendingDangerConn.name}
+                    {activeDatabase ? ` / ${activeDatabase}` : ""}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-ink-100 leading-relaxed">
+                {pendingDanger.warning}
+              </p>
+
+              <pre className="p-2.5 rounded bg-surface-950 border border-border-subtle font-mono text-[11px] text-amber-200 max-h-40 overflow-auto whitespace-pre-wrap">
+                {pendingDanger.sql.trim()}
+              </pre>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDanger(null)}
+                  className="h-8 px-3.5 rounded bg-surface-800 hover:bg-surface-750 border border-border-strong text-xs font-medium text-ink-100 transition-colors"
+                >
+                  Cancel (Safe)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pending = pendingDanger;
+                    setPendingDanger(null);
+                    const tab = tabs.find((t) => t.id === pending.tabId);
+                    if (tab) {
+                      void runExecuteInternal(tab, pending.sql, true);
+                    }
+                  }}
+                  className="h-8 px-3.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors"
+                >
+                  Execute Anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

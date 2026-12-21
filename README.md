@@ -1,0 +1,130 @@
+# LocalZeroSQL
+
+Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built with **Tauri 2.13.1**, **React + TypeScript + locally bundled Monaco**, and a self-contained **.NET 10** `Microsoft.Data.SqlClient 8.0.0` sidecar.
+
+## Security & Zero-Egress Guarantees
+- **Zero-egress data path:** Query text, connection strings, schemas, and result sets travel **strictly** between the local desktop app and your target SQL Server / Azure SQL Database. No backend server, no telemetry, no remote CDNs, no Google Fonts, no cloud sync.
+- **Strict Content Security Policy:** Configured in `src-tauri/tauri.conf.json` (`default-src 'self'`, `script-src 'self'`, `connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost`).
+- **No plaintext secrets on disk:** Saved connection profiles and connection strings are stored encrypted via **Windows Credential Manager** (`CredWriteW` / `CredReadW` / `CredDeleteW` / `CredEnumerateW` with `CRED_TYPE_GENERIC`), never in plaintext JSON or SQLite.
+- **Read-Only Guard:** Lexical T-SQL guard in the `.NET 10` engine blocks `UPDATE`, `DELETE`, `DROP`, `TRUNCATE`, `ALTER`, `INSERT`, `MERGE`, `CREATE`, `GRANT`, `REVOKE`, `DENY`, `EXEC`, `SELECT ... INTO`, and administrative statements locally before touching the wire (while safely ignoring comments, string literals, and bracketed identifiers). Automatically armed by default when creating `PROD` connections.
+
+## Supported Authentication Modes
+- **Microsoft Entra ID:**
+  - `Active Directory Interactive` (native Windows Account Manager / WAM broker anchored to the LocalZeroSQL window `HWND`)
+  - `Active Directory Default` (`DefaultAzureCredential` chain)
+  - `Active Directory Service Principal`
+  - `Active Directory Managed Identity` / `Integrated` / `Device Code` / `Workload Identity`
+- **Windows Integrated Security** (`Integrated Security=True`)
+- **SQL Server Authentication** (`User ID=...;Password=...`)
+
+## Stack & Exact Versions
+| Layer | Technology |
+| --- | --- |
+| Desktop Shell | Tauri `2.13.1` (`tauri`, `@tauri-apps/cli`), `@tauri-apps/api` `2.13.0` |
+| Tauri Plugins | `@tauri-apps/plugin-dialog` `2.9.0`, `@tauri-apps/plugin-fs` `2.8.0`, `@tauri-apps/plugin-shell` `2.6.0` |
+| SQL Sidecar | `.NET 10` self-contained single-file `win-x64` (`Microsoft.Data.SqlClient` `8.0.0`, `Microsoft.Data.SqlClient.Extensions.Azure` `8.0.0`) |
+| IPC Protocol | Newline-delimited JSON-RPC 2.0 over `stdin` / `stdout` with concurrent request dispatch & immediate TDS `SqlCommand.Cancel()` |
+| Frontend | React 19 + TypeScript + Vite + Tailwind CSS (bundled locally) |
+| Editor | `monaco-editor` (bundled locally via Vite worker, zero CDN) |
+| Data Grid | `@tanstack/react-table` + `@tanstack/react-virtual` (virtualized 50k+ rows, sorting, filtering, cell inspection, CSV/JSON export) |
+| Sidecar Tests | MSTest (`sidecar/LocalZeroSql.Engine.Tests`) |
+
+## Repository Layout
+```text
+├── src/                               # TypeScript + React frontend
+│   ├── components/
+│   │   ├── ConnectionBar.tsx          # Server/DB badge, Prod/Staging/Dev safety stripe, Read-Only toggle, Execute/Cancel
+│   │   ├── Sidebar.tsx                # Saved connections + lazy Object Explorer (Schemas, Tables, Views, Columns)
+│   │   ├── QueryEditor.tsx            # Multi-tab locally bundled Monaco T-SQL editor (F5 / Ctrl+Enter / Shift+F5)
+│   │   ├── ResultsPane.tsx            # Tabbed virtualized result grids + Messages tab + CSV/JSON export
+│   │   └── ConnectionModal.tsx        # Add/Edit/Test ADO.NET connection strings with auth templates
+│   ├── lib/
+│   │   ├── ipc.ts                     # Typed Tauri invoke() wrappers
+│   │   └── export.ts                  # RFC 4180 CSV & JSON serializers + Tauri dialog/fs export
+│   └── App.tsx
+├── src-tauri/                         # Tauri 2.13.1 Rust host
+│   ├── capabilities/default.json      # Least-privilege dialog/fs/sidecar permissions
+│   ├── binaries/                      # Target for compiled sidecar: sql-engine-x86_64-pc-windows-msvc.exe
+│   ├── src/
+│   │   ├── main.rs
+│   │   ├── lib.rs                     # Tauri commands + WAM parent HWND forwarding
+│   │   ├── sidecar.rs                 # Sidecar process supervisor & JSON-RPC ID correlator
+│   │   └── credentials.rs             # Windows Credential Manager Win32 API wrapper
+│   └── tauri.conf.json
+├── sidecar/LocalZeroSql.Engine/       # .NET 10 C# sidecar project
+│   ├── Program.cs                     # Concurrent stdin/stdout JSON-RPC 2.0 loop + Entra WAM provider setup
+│   ├── SqlService.cs                  # SqlConnection, Cancel(), GO splitter, InfoMessage capture
+│   ├── SchemaService.cs               # sys.databases / sys.schemas / sys.tables / sys.views / sys.columns
+│   ├── ReadOnlyGuard.cs               # Lexical T-SQL read-only guard
+│   └── Models.cs                      # Typed JSON-RPC & domain records
+├── sidecar/LocalZeroSql.Engine.Tests/ # MSTest unit test suite
+└── scripts/
+    ├── build-sidecar.ps1              # Publish win-x64 single-file sidecar on Windows
+    └── build-sidecar.sh               # Cross-publish win-x64 / linux-x64 sidecar
+```
+
+## Prerequisites
+- **Node.js 22+** & `npm`
+- **Rust** toolchain (`rustc` / `cargo`)
+- **.NET 10 SDK**
+- **Windows 10/11** with WebView2 Runtime (for native Windows desktop builds & Windows Credential Manager)
+
+## Build, Run & Test
+
+### 1. Run Unit Tests
+```bash
+# .NET 10 sidecar MSTest suite (connection parsing, GO splitter, ReadOnlyGuard, JSON-RPC router)
+dotnet test sidecar/LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj
+
+# Rust host unit tests
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+### 2. Publish the .NET 10 Sidecar
+On Windows (PowerShell):
+```powershell
+.\scripts\build-sidecar.ps1
+```
+Produces `src-tauri/binaries/sql-engine-x86_64-pc-windows-msvc.exe`.
+
+On Linux/macOS (cross-publish `win-x64` or `linux-x64`):
+```bash
+./scripts/build-sidecar.sh win-x64
+```
+
+### 3. Run in Desktop Development Mode
+```bash
+npm install
+npm run tauri dev
+```
+
+### 4. Build Windows Installer (`.msi` / `.exe`)
+```powershell
+.\scripts\build-sidecar.ps1
+npm install
+npm run tauri build
+```
+
+## Keyboard Shortcuts
+- `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)
+- `Shift+F5`: Cancel active query
+- `Ctrl+L`: Show Estimated Execution Plan (`SET SHOWPLAN_XML ON`, without executing)
+- `Ctrl+Shift+P`: Open built-in DBA Diagnostic Snippet Palette
+- `Ctrl+R`: Toggle Results pane visibility
+- `Ctrl+O` / `Ctrl+S`: Open / save local `.sql` script files
+- `Ctrl+N` / `Ctrl+W`: New / close query tab
+- `Ctrl+K, Ctrl+C` / `Ctrl+K, Ctrl+U`: Comment / uncomment selected lines
+- `Ctrl+` / `Ctrl-` / `Ctrl+0`: Zoom editor font size in / out / reset
+- `Ctrl+Shift+C` (in results grid): Copy selected/visible rows with headers (TSV)
+
+## Productivity & Safety Features
+- **Dark & Light Themes:** Instant toggle between Dark Mode (default) and Light Mode across both the UI shell and Monaco Editor, persisted locally.
+- **Database Switcher & Pinned Sessions:** Switch `Initial Catalog` per tab from `sys.databases`, or pin a dedicated `SqlConnection` per tab for `#temp` tables and explicit `BEGIN TRAN` / `ROLLBACK` / `COMMIT` with a live `OPEN TRAN (@@TRANCOUNT)` warning badge.
+- **Editor Diagnostics & Snippets:** SQL Server error line numbers render as red squiggly markers in Monaco and are clickable in the Messages tab; live ticking timer tracks running queries; built-in offline DBA snippet palette covers active queries, blocking chains, table sizes, missing indexes, and fragmentation.
+- **Offline Schema-Aware Autocomplete:** Local Monaco T-SQL completions for schemas, tables, views, procedures, functions, and columns loaded by Object Explorer.
+- **Expanded Object Explorer:** Lazy tree for tables (with fast `sys.dm_db_partition_stats` approximate row counts & indexes), views, stored procedures, and functions, plus 1-click **SELECT TOP (1000) with explicit columns** and **Script DDL / Definition**.
+- **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, Copy TSV / Markdown / SQL `IN (...)`, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
+- **Execution Plans & Diagnostics:** `SET STATISTICS IO, TIME ON` toggle into Messages, plus Estimated Execution Plan viewer with statement cost/row/missing-index summaries and `.sqlplan` export.
+- **RAM-Only Session History:** In-memory query history drawer (never written to disk) with search and 1-click re-open.
+- **Missing-`WHERE` Write Safety Gate:** Detects `UPDATE` / `DELETE` statements lacking a top-level `WHERE` clause when Read-Only mode is off and requires explicit confirmation before execution.
+

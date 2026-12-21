@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Frontend build output
+dist/
+dist-ssr/
+*.local
+*.tsbuildinfo
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/sql-engine*
+
+# .NET
+sidecar/**/bin/
+sidecar/**/obj/
+TestResults/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
