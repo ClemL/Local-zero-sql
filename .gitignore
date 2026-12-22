@@ -22,3 +22,7 @@ TestResults/
 Thumbs.db
 .vscode/
 .idea/
+
+# Playwright (docs capture)
+test-results/
+playwright-report/

@@ -2,6 +2,10 @@
 
 Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built with **Tauri 2.13.1**, **React + TypeScript + locally bundled Monaco**, and a self-contained **.NET 10** `Microsoft.Data.SqlClient 8.0.0` sidecar.
 
+**New here?** [Getting started](docs/getting-started.md) takes you from a new connection to your first results. [Features](docs/features.md) is a tour of the grid, the safety guards, plans, Object Explorer and snippets, with pictures.
+
+![LocalZeroSQL with a query on a Dev connection and its results](docs/images/workspace.png)
+
 ## Security & Zero-Egress Guarantees
 - **Zero-egress data path:** Query text, connection strings, schemas, and result sets travel **strictly** between the local desktop app and your target SQL Server / Azure SQL Database. No backend server, no telemetry, no remote CDNs, no Google Fonts, no cloud sync.
 - **Strict Content Security Policy:** Configured in `src-tauri/tauri.conf.json` (`default-src 'self'`, `script-src 'self'`, `connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost`).
@@ -58,6 +62,7 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
 │   ├── ReadOnlyGuard.cs               # Lexical T-SQL read-only guard
 │   └── Models.cs                      # Typed JSON-RPC & domain records
 ├── sidecar/LocalZeroSql.Engine.Tests/ # MSTest unit test suite
+├── docs/                              # Getting started and Features pages; docs/capture retakes their pictures
 └── scripts/
     ├── build-sidecar.ps1              # Publish win-x64 single-file sidecar on Windows
     └── build-sidecar.sh               # Cross-publish win-x64 / linux-x64 sidecar
@@ -104,6 +109,13 @@ npm run tauri dev
 npm install
 npm run tauri build
 ```
+
+### 5. Retake the Documentation Pictures
+```bash
+npm run build
+npm run docs:images
+```
+Runs `docs/capture` with Playwright against the built frontend, with the Tauri host replaced by made-up answers (`docs/capture/mockHost.ts`), so no database is needed. The GIFs need `ffmpeg` on the PATH (`winget install Gyan.FFmpeg`); set `CHROMIUM_PATH` to use a Chromium outside Playwright's store.
 
 ## Keyboard Shortcuts
 - `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)

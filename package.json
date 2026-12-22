@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "build:sidecar:win": "bash scripts/build-sidecar.sh win-x64",
     "build:sidecar:linux": "bash scripts/build-sidecar.sh linux-x64",
+    "docs:images": "playwright test -c playwright.docs.config.ts",
     "test:sidecar": "dotnet test sidecar/LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.1.0",
     "@tauri-apps/cli": "2.13.1",
     "@types/react": "^19.0.0",
