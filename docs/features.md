@@ -75,6 +75,10 @@ server.
 
 ![A 400-row result in the grid, with a NULL shown in the last column](images/results-grid.png)
 
+- **Stack** in the toolbar shows every result set in one view, one above the other, instead of a tab each.
+  Copy, export and the footer apply to the grid you last clicked, marked with a blue edge.
+- **Inline** in the toolbar shows messages with the results, in the order the server sent them. The app
+  remembers both settings, and both start off.
 - Virtualized, so 50,000 rows and more scroll smoothly.
 - Sort, filter, drag to resize, double-click to fit a column.
 - Select cells or rows for **Count**, **Non-Null**, **Distinct**, **Sum**, **Avg**, **Min** and **Max**.

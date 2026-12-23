@@ -100,7 +100,8 @@ public sealed record QueryMessage(
     int? State = null,
     int? LineNumber = null,
     string? Source = null,
-    DateTimeOffset? Timestamp = null);
+    DateTimeOffset? Timestamp = null,
+    int? AfterResultSets = null);
 
 public sealed record ExecuteQueryResult(
     string QueryId,

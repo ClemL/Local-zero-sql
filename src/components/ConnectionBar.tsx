@@ -9,12 +9,14 @@ import {
   History,
   KeyRound,
   Lock,
+  MessageSquareText,
   Moon,
   PanelLeft,
   Pin,
   PinOff,
   Play,
   Plus,
+  Rows3,
   Save,
   Settings2,
   Shield,
@@ -39,6 +41,8 @@ interface ConnectionBarProps {
   usePinnedSession: boolean;
   openTransactionCount: number;
   includeStatistics: boolean;
+  stackResults: boolean;
+  inlineMessages: boolean;
   isRunning: boolean;
   isDirty: boolean;
   sidebarOpen: boolean;
@@ -58,6 +62,8 @@ interface ConnectionBarProps {
   onToggleHistory: () => void;
   onTogglePinnedSession: () => void;
   onToggleStatistics: () => void;
+  onToggleStackResults: () => void;
+  onToggleInlineMessages: () => void;
   onToggleReadOnly: () => void;
   onEstimatedPlan: () => void;
   onStreamExport: (format: "csv" | "json") => void;
@@ -99,6 +105,8 @@ export function ConnectionBar({
   usePinnedSession,
   openTransactionCount,
   includeStatistics,
+  stackResults,
+  inlineMessages,
   isRunning,
   isDirty,
   sidebarOpen,
@@ -118,6 +126,8 @@ export function ConnectionBar({
   onToggleHistory,
   onTogglePinnedSession,
   onToggleStatistics,
+  onToggleStackResults,
+  onToggleInlineMessages,
   onToggleReadOnly,
   onEstimatedPlan,
   onStreamExport,
@@ -352,6 +362,42 @@ export function ConnectionBar({
             <Activity className="w-3.5 h-3.5" />
             <span className="hidden 2xl:inline">Stats</span>
           </button>
+
+          {[
+            {
+              label: "Stack",
+              name: "Stack results",
+              on: stackResults,
+              onToggle: onToggleStackResults,
+              Icon: Rows3,
+              title: "Stack results: show every result set in one view, one above the other, instead of a tab each",
+            },
+            {
+              label: "Inline",
+              name: "Inline messages",
+              on: inlineMessages,
+              onToggle: onToggleInlineMessages,
+              Icon: MessageSquareText,
+              title: "Inline messages: show messages with the results, in the order the server sent them",
+            },
+          ].map(({ label, name, on, onToggle, Icon, title }) => (
+            <button
+              key={name}
+              type="button"
+              onClick={onToggle}
+              aria-label={name}
+              aria-pressed={on}
+              title={title}
+              className={`h-7 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium border transition-colors ${
+                on
+                  ? "bg-sky-500/15 text-sky-300 border-sky-500/40"
+                  : "bg-surface-850 text-ink-400 border-border-subtle hover:text-ink-200 hover:bg-surface-800"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">{label}</span>
+            </button>
+          ))}
 
           <button
             type="button"

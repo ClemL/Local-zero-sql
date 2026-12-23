@@ -202,3 +202,82 @@ test("Ctrl+C cancels after focus moves from the selected statement to the result
   await page.keyboard.press("Control+c");
   await expect.poll(() => calls(page, "cancel_query")).toBe(1);
 });
+
+const TWO_QUERIES = "SELECT TOP 3 * FROM dbo.Pharmacies\nSELECT * FROM dbo.Claims";
+
+async function runTwoQueries(page: Page, ...settings: string[]) {
+  await openApp(page);
+  for (const name of settings) await page.getByRole("button", { name, exact: true }).click();
+  await typeSql(page, TWO_QUERIES);
+  await page.keyboard.press("F5");
+  await expect(page.getByRole("region", { name: "Result set 1" })).toBeVisible();
+}
+
+test("result sets open in a tab each until stacking is turned on, and the setting is kept", async ({ page }) => {
+  await runTwoQueries(page);
+  const second = page.getByRole("region", { name: "Result set 2" });
+  await expect(second).toHaveCount(0);
+  await expect(page.getByRole("log")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Stack results" }).click();
+  const first = page.getByRole("region", { name: "Result set 1" });
+  const [a, b] = [(await first.boundingBox())!, (await second.boundingBox())!];
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  // Three rows leave the rest of the pane to the longer result
+  expect(b.height).toBeGreaterThan(a.height);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Stack results" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("copying a stacked grid uses the one last clicked", async ({ page }) => {
+  await runTwoQueries(page, "Stack results");
+  const first = page.getByRole("region", { name: "Result set 1" });
+  const second = page.getByRole("region", { name: "Result set 2" });
+  const firstName = await first.locator("div[style*='translateY'] > div:nth-of-type(2)").first().innerText();
+
+  await second.getByText("5001200", { exact: true }).click();
+  await page.keyboard.press("Control+Shift+c");
+  await expect.poll(() => clipboard(page)).toBe("ClaimId\r\n5001200");
+
+  await first.getByText(firstName, { exact: true }).click();
+  await page.keyboard.press("Control+Shift+c");
+  await expect.poll(() => clipboard(page)).toBe(`PharmacyName\r\n${firstName}`);
+
+  await second.getByTitle(/Click to select row/).first().click();
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => clipboard(page)).toMatch(/^5001200,/);
+  await expect(first.locator(".bg-sky-500\\/15")).toHaveCount(0);
+});
+
+test("a column format applies to its own grid only", async ({ page }) => {
+  await runTwoQueries(page, "Stack results");
+  const second = page.getByRole("region", { name: "Result set 2" });
+  await second.getByRole("button", { name: /^Paid/ }).hover();
+  await page.getByRole("dialog").getByLabel(/US currency/).click();
+  await expect(second.getByText(/^\$/).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Result set 1" }).getByText(/^\$/)).toHaveCount(0);
+});
+
+test("inline messages sit between the stacked results in server order", async ({ page }) => {
+  await runTwoQueries(page, "Stack results", "Inline messages");
+  const pieces = await Promise.all(
+    [
+      page.getByRole("log", { name: "Messages before the results" }),
+      page.getByRole("region", { name: "Result set 1" }),
+      page.getByRole("log", { name: "Messages after result set 1" }),
+      page.getByRole("region", { name: "Result set 2" }),
+      page.getByRole("log", { name: "Messages after result set 2" }),
+    ].map(async (piece) => (await piece.boundingBox())!.y)
+  );
+  expect(pieces).toEqual([...pieces].sort((a, b) => a - b));
+  await expect(page.getByRole("log", { name: "Messages after result set 1" })).toContainText("Between the queries");
+});
+
+test("inline messages without stacking show with the open tab", async ({ page }) => {
+  await runTwoQueries(page, "Inline messages");
+  await expect(page.getByRole("log", { name: "Messages after result set 1" })).toContainText("Between the queries");
+  await expect(page.getByRole("log", { name: "Messages after result set 2" })).toHaveCount(0);
+  await page.getByRole("button", { name: /Results 2/ }).click();
+  await expect(page.getByRole("log", { name: "Messages after result set 2" })).toContainText("400 row(s)");
+});

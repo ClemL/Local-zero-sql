@@ -70,6 +70,25 @@ function loadInitialFontSize(): number {
   return 13;
 }
 
+/** An on/off preference kept between sessions, off until the user turns it on. */
+function useStoredToggle(key: string): [boolean, () => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return window.localStorage.getItem(key) === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(key, String(on));
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [key, on]);
+  return [on, () => setOn((v) => !v)];
+}
+
 function createTab(
   title: string,
   connectionId: string | null,
@@ -109,6 +128,8 @@ interface PendingDangerousExecution {
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [editorFontSize, setEditorFontSize] = useState<number>(loadInitialFontSize);
+  const [stackResults, toggleStackResults] = useStoredToggle("localzerosql.stackResults");
+  const [inlineMessages, toggleInlineMessages] = useStoredToggle("localzerosql.inlineMessages");
 
   const [connections, setConnections] = useState<SavedConnectionSummary[]>([]);
   const [tabs, setTabs] = useState<QueryTab[]>(() => [
@@ -861,6 +882,10 @@ export function App() {
         usePinnedSession={activeTab.usePinnedSession}
         openTransactionCount={activeTab.openTransactionCount}
         includeStatistics={activeTab.includeStatistics}
+        stackResults={stackResults}
+        inlineMessages={inlineMessages}
+        onToggleStackResults={toggleStackResults}
+        onToggleInlineMessages={toggleInlineMessages}
         isRunning={activeTab.isRunning}
         isDirty={isDirty}
         sidebarOpen={sidebarOpen}
@@ -997,6 +1022,8 @@ export function App() {
                   plan={activeTab.lastPlan}
                   error={activeTab.lastError}
                   formatScope={activeTab.id}
+                  stackResults={stackResults}
+                  inlineMessages={inlineMessages}
                   columnFormats={columnFormats}
                   onColumnFormatChange={(key, format) =>
                     setColumnFormats((prev) => ({ ...prev, [key]: format }))

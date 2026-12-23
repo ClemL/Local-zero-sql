@@ -86,6 +86,19 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
       if (/FROM\s+dbo\.Clams/i.test(sql)) {
         return { ...base, messages: [{ severity: "error", text: "Invalid object name 'dbo.Clams'.", number: 208, state: 1, lineNumber: 3, source: "Core Microsoft SqlClient Data Provider" }], elapsedMs: 41 };
       }
+      if ((sql.match(/\bselect\b/gi)?.length ?? 0) > 1) {
+        const detail = claimsDetail();
+        return {
+          ...base,
+          resultSets: [{ ...claimsByPharmacy(), rows: claimsByPharmacy().rows.slice(0, 3) }, { ...detail, resultSetIndex: 1 }],
+          messages: [
+            { ...info("Starting"), afterResultSets: 0 },
+            { ...info("(3 row(s) returned)"), afterResultSets: 1 },
+            { ...info("Between the queries"), afterResultSets: 1 },
+            { ...info(`(${detail.rows.length} row(s) returned)`), afterResultSets: 2 },
+          ],
+        };
+      }
       if (/GROUP BY/i.test(sql)) {
         const set = claimsByPharmacy();
         const messages = [info(`(${set.rows.length} rows affected)`)];

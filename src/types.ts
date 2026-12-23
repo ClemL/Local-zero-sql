@@ -71,6 +71,8 @@ export interface QueryMessage {
   lineNumber?: number | null;
   source?: string | null;
   timestamp?: string | null;
+  /** How many result sets had started when the server sent this. */
+  afterResultSets?: number | null;
 }
 
 export interface ExecuteQueryResult {

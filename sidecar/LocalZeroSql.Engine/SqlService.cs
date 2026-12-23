@@ -471,6 +471,11 @@ public sealed class SqlService : ISqlService
         SqlInfoMessageEventHandler? infoHandler = null;
         SqlConnection? activeConn = null;
 
+        // Counted from a result set's first row, because the server's messages about it can arrive while it is read
+        var startedResultSets = 0;
+        void AddMessage(QueryMessage message) =>
+            messages.Add(message with { AfterResultSets = startedResultSets });
+
         try
         {
             var normalized = NormalizeConnectionString(request.ConnectionString, databaseOverride: request.DatabaseOverride);
@@ -511,7 +516,7 @@ public sealed class SqlService : ISqlService
                 foreach (SqlError err in args.Errors)
                 {
                     var severity = err.Class > 10 ? "error" : "info";
-                    messages.Add(new QueryMessage(
+                    AddMessage(new QueryMessage(
                         Severity: severity,
                         Text: err.Message,
                         Number: err.Number,
@@ -552,6 +557,7 @@ public sealed class SqlService : ISqlService
                         {
                             if (reader.FieldCount > 0)
                             {
+                                startedResultSets++;
                                 var columns = new List<ResultColumn>(reader.FieldCount);
                                 var schemaTable = reader.CanGetColumnSchema()
                                     ? await reader.GetColumnSchemaAsync(linkedCts.Token)
@@ -604,16 +610,16 @@ public sealed class SqlService : ISqlService
 
                                 if (truncated)
                                 {
-                                    messages.Add(new QueryMessage(
+                                    AddMessage(new QueryMessage(
                                         Severity: "warning",
-                                        Text: $"Result set #{globalResultSetIndex} truncated at {maxRows:N0} rows (safety limit).",
+                                        Text: $"Result set #{globalResultSetIndex} stopped at {maxRows:N0} rows (Max Rows). Anything after it in the same batch was cancelled and may not have run.",
                                         Timestamp: DateTimeOffset.UtcNow));
                                     cmd.Cancel();
                                     break;
                                 }
                                 else
                                 {
-                                    messages.Add(new QueryMessage(
+                                    AddMessage(new QueryMessage(
                                         Severity: "info",
                                         Text: $"({totalRead} row(s) returned)",
                                         Timestamp: DateTimeOffset.UtcNow));
@@ -622,7 +628,7 @@ public sealed class SqlService : ISqlService
                             else if (reader.RecordsAffected >= 0)
                             {
                                 totalRowsAffected += reader.RecordsAffected;
-                                messages.Add(new QueryMessage(
+                                AddMessage(new QueryMessage(
                                     Severity: "info",
                                     Text: $"({reader.RecordsAffected} row(s) affected)",
                                     Timestamp: DateTimeOffset.UtcNow));
@@ -633,7 +639,7 @@ public sealed class SqlService : ISqlService
                     catch (SqlException sqlEx) when (linkedCts.IsCancellationRequested || sqlEx.Number == 0 && sqlEx.Message.Contains("Operation cancelled by user", StringComparison.OrdinalIgnoreCase))
                     {
                         cancelled = true;
-                        messages.Add(new QueryMessage(
+                        AddMessage(new QueryMessage(
                             Severity: "warning",
                             Text: "Query was cancelled by user.",
                             Timestamp: DateTimeOffset.UtcNow));
@@ -643,7 +649,7 @@ public sealed class SqlService : ISqlService
                     {
                         foreach (SqlError err in sqlEx.Errors)
                         {
-                            messages.Add(new QueryMessage(
+                            AddMessage(new QueryMessage(
                                 Severity: "error",
                                 Text: $"Msg {err.Number}, Level {err.Class}, State {err.State}, Line {batch.StartLine + Math.Max(0, err.LineNumber - 1)}: {err.Message}",
                                 Number: err.Number,
@@ -656,6 +662,19 @@ public sealed class SqlService : ISqlService
                     finally
                     {
                         queryContext.CurrentCommand = null;
+
+                        // An error or cancel part way through a result set discards it
+                        if (startedResultSets > resultSets.Count)
+                        {
+                            startedResultSets = resultSets.Count;
+                            for (var i = 0; i < messages.Count; i++)
+                            {
+                                if (messages[i].AfterResultSets > startedResultSets)
+                                {
+                                    messages[i] = messages[i] with { AfterResultSets = startedResultSets };
+                                }
+                            }
+                        }
                     }
 
                     if (cancelled)
@@ -692,7 +711,7 @@ public sealed class SqlService : ISqlService
 
             if (!cancelled && messages.All(m => m.Severity != "error"))
             {
-                messages.Add(new QueryMessage(
+                AddMessage(new QueryMessage(
                     Severity: "info",
                     Text: $"Completion time: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz}",
                     Timestamp: DateTimeOffset.UtcNow));
@@ -701,14 +720,14 @@ public sealed class SqlService : ISqlService
         catch (OperationCanceledException)
         {
             cancelled = true;
-            messages.Add(new QueryMessage(
+            AddMessage(new QueryMessage(
                 Severity: "warning",
                 Text: "Query was cancelled by user.",
                 Timestamp: DateTimeOffset.UtcNow));
         }
         catch (Exception ex)
         {
-            messages.Add(new QueryMessage(
+            AddMessage(new QueryMessage(
                 Severity: "error",
                 Text: FormatExceptionMessage(ex),
                 Timestamp: DateTimeOffset.UtcNow));
