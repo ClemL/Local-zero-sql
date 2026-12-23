@@ -196,6 +196,11 @@ export interface CloseSessionResult {
   closed: boolean;
 }
 
+export interface DisconnectAllResult {
+  cancelledQueries: number;
+  closedSessions: number;
+}
+
 export interface ClearTokenCacheResult {
   signedOutAccounts: number;
   closedSessionIds: string[];

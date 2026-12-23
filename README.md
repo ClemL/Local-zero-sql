@@ -130,6 +130,9 @@ npm run docs:images
 Runs `docs/capture` with Playwright against the built frontend, with the Tauri host replaced by made-up answers (`docs/capture/mockHost.ts`), so no database is needed. The GIFs need `ffmpeg` on the PATH (`winget install Gyan.FFmpeg`); set `CHROMIUM_PATH` to use a Chromium outside Playwright's store.
 
 ## Keyboard Shortcuts
+- `Alt+F`: File menu, then `O` Open, `S` Save, `A` Save As
+- `Alt+Q`: Query menu, then `D` Disconnect All Queries, `C` Change Connection, `X` Execute, `E` Cancel, `P` Estimated Plan
+- `Alt+T`: Tools menu, then `C` Clear Entra Token Cache, `O` Options
 - `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)
 - `Shift+F5` or `Ctrl+C` (while a query runs): Cancel active query
 - `Ctrl+L`: Show Estimated Execution Plan (`SET SHOWPLAN_XML ON`, without executing)

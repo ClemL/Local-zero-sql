@@ -65,6 +65,8 @@ public sealed class JsonRpcRouter
 
                 "session.close" => await HandleCloseSessionAsync(request.Params),
 
+                "session.disconnectAll" => await _sqlService.DisconnectAllAsync(),
+
                 "auth.clearTokenCache" => await _sqlService.ClearTokenCacheAsync(),
 
                 "schema.databases" => await HandleGetDatabasesAsync(request.Params, ct),

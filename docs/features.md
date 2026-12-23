@@ -58,7 +58,9 @@ server.
   version loads, and sets **Max Rows** to 1,000 unless you choose another value. The database, schema, table and
   column names are stored unencrypted on this PC until you edit or delete the connection. An open connection
   can stop an Azure serverless database from pausing.
-- The **key** button clears the Entra ID token cache after your groups or roles change. It signs the accounts
+- **Query > Disconnect All Queries** cancels running queries, closes every connection to every server and leaves
+  each tab without one. It asks first if a query is running or a transaction is open.
+- The **key** button, or **Tools > Clear Entra Token Cache**, clears the Entra ID token cache after your groups or roles change. It signs the accounts
   out of the app and closes pooled connections and pinned Entra sessions, which rolls back their open
   transactions. **Active Directory Default** may take its token from another tool, such as the Azure CLI;
   sign in again there too. A new group can take a few minutes to reach new tokens.
@@ -157,6 +159,9 @@ one-click reopen. It lives in memory only and is never written to disk.
 
 | Key | Action |
 | --- | --- |
+| **Alt+F** | File menu: **O** Open, **S** Save, **A** Save As |
+| **Alt+Q** | Query menu: **D** Disconnect All Queries, **C** Change Connection, **X** Execute, **E** Cancel, **P** Estimated Plan |
+| **Alt+T** | Tools menu: **C** Clear Entra Token Cache, **O** Options |
 | **F5** or **Ctrl+Enter** | Run the selection, or the whole tab |
 | **Shift+F5**, or **Ctrl+C** while a query runs | Cancel the running query |
 | **Ctrl+L** | Estimated plan |

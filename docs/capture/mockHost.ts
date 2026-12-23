@@ -165,6 +165,7 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
       execute_query: (a) => execute(a.input as never),
       cancel_query: (a) => ({ queryId: a.queryId, found: true, cancelled: true }),
       clear_token_cache: () => ({ signedOutAccounts: 1, closedSessionIds: [], warning: null }),
+      disconnect_all: () => ({ cancelledQueries: 0, closedSessions: 0 }),
       close_session: (a) => ({ sessionId: a.sessionId, closed: true }),
       check_query_safety: (a) => {
         const sql = String(a.sql);

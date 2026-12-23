@@ -129,6 +129,10 @@ public sealed record CloseSessionResult(
     string SessionId,
     bool Closed);
 
+public sealed record DisconnectAllResult(
+    int CancelledQueries,
+    int ClosedSessions);
+
 public sealed record ClearTokenCacheResult(
     int SignedOutAccounts,
     IReadOnlyList<string> ClosedSessionIds,

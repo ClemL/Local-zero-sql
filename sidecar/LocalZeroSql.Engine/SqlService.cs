@@ -20,6 +20,7 @@ public interface ISqlService
     Task<EstimatedPlanResult> GetEstimatedPlanAsync(EstimatedPlanParams request, CancellationToken ct = default);
     Task<CloseSessionResult> CloseSessionAsync(string sessionId);
     Task CloseAllSessionsAsync();
+    Task<DisconnectAllResult> DisconnectAllAsync();
     Task<ClearTokenCacheResult> ClearTokenCacheAsync();
     CancelQueryResult CancelQuery(string queryId);
     IReadOnlyList<SqlBatch> SplitBatches(string sql);
@@ -359,6 +360,19 @@ public sealed class SqlService : ISqlService
         {
             await CloseSessionAsync(id);
         }
+    }
+
+    /// <summary>
+    /// Leaves no connection to any server: cancels running queries, closes pinned sessions, which rolls back
+    /// their open transactions, and empties the pools.
+    /// </summary>
+    public async Task<DisconnectAllResult> DisconnectAllAsync()
+    {
+        var cancelled = _activeQueries.Keys.Count(id => CancelQuery(id).Cancelled);
+        var pinned = _pinnedSessions.Count;
+        await CloseAllSessionsAsync();
+        SqlConnection.ClearAllPools();
+        return new DisconnectAllResult(cancelled, pinned);
     }
 
     /// <summary>

@@ -312,9 +312,10 @@ export async function openSqlScriptFromDisk(): Promise<{
 export async function saveSqlScriptToDisk(
   sql: string,
   existingPath: string | null,
-  defaultFileName = "query.sql"
+  defaultFileName = "query.sql",
+  askWhere = false
 ): Promise<{ saved: boolean; path?: string; name?: string }> {
-  if (isTauriRuntime() && existingPath) {
+  if (isTauriRuntime() && existingPath && !askWhere) {
     await writeTextFile(existingPath, sql);
     const name = existingPath.split(/[/\\]/).pop() || defaultFileName;
     return { saved: true, path: existingPath, name };

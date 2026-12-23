@@ -257,6 +257,11 @@ async fn close_session(state: State<'_, AppState>, session_id: String) -> Result
 }
 
 #[tauri::command]
+async fn disconnect_all(state: State<'_, AppState>) -> Result<Value, String> {
+    state.sidecar.call("session.disconnectAll", json!({})).await
+}
+
+#[tauri::command]
 async fn clear_token_cache(state: State<'_, AppState>) -> Result<Value, String> {
     state.sidecar.call("auth.clearTokenCache", json!({})).await
 }
@@ -480,6 +485,7 @@ pub fn run() {
             cancel_query,
             close_session,
             clear_token_cache,
+            disconnect_all,
             export_query_to_file,
             estimated_plan,
             check_query_safety,
