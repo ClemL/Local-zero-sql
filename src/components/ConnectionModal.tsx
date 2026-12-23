@@ -472,7 +472,7 @@ export function ConnectionModal({
             <div className="pt-2 border-t border-border-subtle flex items-center justify-between gap-2">
               <div className="text-[11px] text-ink-400 flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Encrypted via Windows Credential Manager (zero plaintext on disk)</span>
+                <span>Connection string is encrypted in Windows Credential Manager</span>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
