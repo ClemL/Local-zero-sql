@@ -10,9 +10,9 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
 
     type Row = (string | number | boolean | null)[];
     const connections = [
-      { id: "c-dev", name: "Claims DW (Dev)", environment: "dev", readOnly: false, dataSource: "sql-dev.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
-      { id: "c-stg", name: "Claims DW (Staging)", environment: "staging", readOnly: false, dataSource: "sql-stg.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
-      { id: "c-prod", name: "Claims DW (Prod)", environment: "prod", readOnly: true, dataSource: "sql-prod.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-dev", name: "Claims DW (Dev)", environment: "dev", readOnly: false, distant: false, dataSource: "sql-dev.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-stg", name: "Claims DW (Staging)", environment: "staging", readOnly: false, distant: false, dataSource: "sql-stg.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-prod", name: "Claims DW (Prod)", environment: "prod", readOnly: true, distant: false, dataSource: "sql-prod.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
     ];
     const pharmacies = ["Harbor Pharmacy", "Main St Drug", "Lakeside Rx", "Riverside Pharmacy", "Elm Street Apothecary", "Northgate Pharmacy", "Bayview Drug", "Oak Hill Pharmacy"];
     const states = ["MA", "NH", "RI", "CT"];

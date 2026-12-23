@@ -53,6 +53,11 @@ server.
   default credential chain, service principal), Windows integrated security or SQL authentication.
 - **Test** connects and reports the server version and the time it took.
 - Connection strings are stored encrypted in Windows Credential Manager.
+- **Distant Server** is for a database far away, where every trip to the server is slow. It keeps a connection
+  open instead of signing in again after a few minutes, shows Object Explorer from memory while the current
+  version loads, and sets **Max Rows** to 1,000 unless you choose another value. The database, schema, table and
+  column names are stored unencrypted on this PC until you edit or delete the connection. An open connection
+  can stop an Azure serverless database from pausing.
 - The **key** button clears the Entra ID token cache after your groups or roles change. It signs the accounts
   out of the app and closes pooled connections and pinned Entra sessions, which rolls back their open
   transactions. **Active Directory Default** may take its token from another tool, such as the Azure CLI;
@@ -79,6 +84,7 @@ server.
   Copy, export and the footer apply to the grid you last clicked, marked with a blue edge.
 - **Inline** in the toolbar shows messages with the results, in the order the server sent them. The app
   remembers both settings, and both start off.
+- **Max Rows** limits how many rows of each result are shown. Later statements in the same batch still run.
 - Virtualized, so 50,000 rows and more scroll smoothly.
 - Sort, filter, drag to resize, double-click to fit a column.
 - Select cells or rows for **Count**, **Non-Null**, **Distinct**, **Sum**, **Avg**, **Min** and **Max**.
@@ -176,3 +182,4 @@ is remembered.
 - Connection strings are encrypted in Windows Credential Manager; nothing secret is written to a file.
 - The Read-Only guard and the missing-WHERE check run on your PC before the server is contacted.
 - Query history is in memory only.
+- Database object names are written to disk only for connections marked **Distant Server**.

@@ -22,6 +22,8 @@ pub struct SaveConnectionInput {
     pub name: String,
     pub environment: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub distant: bool,
     pub connection_string: String,
 }
 
@@ -86,7 +88,22 @@ pub struct ParsedConnectionInfo {
 fn resolve_connection_string(connection_id: &str) -> Result<String, String> {
     let profile = credentials::get_profile(connection_id)?
         .ok_or_else(|| format!("Saved connection '{connection_id}' was not found in Credential Manager."))?;
-    Ok(profile.connection_string)
+    Ok(if profile.distant {
+        keep_connection_open(&profile.connection_string)
+    } else {
+        profile.connection_string
+    })
+}
+
+/// Stops the pool from closing its last idle connection, so a distant server is not signed in to again after a
+/// few minutes without a query. Every command goes through here, because a different connection string would
+/// get a separate pool.
+fn keep_connection_open(connection_string: &str) -> String {
+    let compact = connection_string.to_lowercase().replace(' ', "");
+    if compact.contains("minpoolsize=") {
+        return connection_string.to_string();
+    }
+    format!("{};Min Pool Size=1", connection_string.trim_end_matches([';', ' ']))
 }
 
 #[tauri::command]
@@ -157,6 +174,7 @@ async fn save_connection(
         name: input.name.trim().to_string(),
         environment,
         read_only: input.read_only,
+        distant: input.distant,
         data_source: parsed.data_source,
         initial_catalog: parsed.initial_catalog,
         auth_mode: parsed.auth_mode,
@@ -474,4 +492,16 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running LocalZeroSQL");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_connection_open;
+
+    #[test]
+    fn keeps_one_connection_unless_the_user_chose_a_minimum() {
+        assert_eq!(keep_connection_open("Server=s;Database=d;"), "Server=s;Database=d;Min Pool Size=1");
+        assert_eq!(keep_connection_open("Server=s"), "Server=s;Min Pool Size=1");
+        assert_eq!(keep_connection_open("Server=s;Min Pool Size=4"), "Server=s;Min Pool Size=4");
+    }
 }

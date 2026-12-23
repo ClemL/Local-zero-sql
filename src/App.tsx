@@ -25,6 +25,7 @@ import {
   isTauriRuntime,
   listConnections,
 } from "./lib/ipc";
+import { forgetSchema, loadRemembered } from "./lib/schemaCache";
 import { hasTextSelection } from "./lib/textSelection";
 import type { ColumnFormat } from "./lib/cellFormat";
 import type {
@@ -89,6 +90,11 @@ function useStoredToggle(key: string): [boolean, () => void] {
   return [on, () => setOn((v) => !v)];
 }
 
+/** A tab's own Max Rows, or the default for its connection. */
+function maxRowsFor(tab: QueryTab, conn: SavedConnectionSummary | null | undefined): number {
+  return tab.maxRowsPerResultSet ?? (conn?.distant ? 1_000 : 100_000);
+}
+
 function createTab(
   title: string,
   connectionId: string | null,
@@ -108,7 +114,7 @@ function createTab(
     openTransactionCount: 0,
     includeStatistics: false,
     commandTimeoutSeconds: 0,
-    maxRowsPerResultSet: 100_000,
+    maxRowsPerResultSet: null,
     isRunning: false,
     runningStartedAt: null,
     activeQueryId: null,
@@ -265,10 +271,13 @@ export function App() {
 
     const connId = activeConnection.id;
     setLoadingDatabasesFor(connId);
-    void fetchDatabases(connId)
-      .then((dbs) => {
-        setDatabasesByConn((prev) => ({ ...prev, [connId]: dbs }));
-      })
+    void loadRemembered(
+      activeConnection.distant,
+      connId,
+      "databases",
+      () => fetchDatabases(connId),
+      (dbs) => setDatabasesByConn((prev) => ({ ...prev, [connId]: dbs }))
+    )
       .catch(() => {
         // Gracefully fall back to connection string InitialCatalog
       })
@@ -365,6 +374,8 @@ export function App() {
   };
 
   const handleSavedConnection = (saved: SavedConnectionSummary) => {
+    // It may point at another server now, or no longer be distant
+    forgetSchema(saved.id);
     setConnections((prev) => {
       const exists = prev.some((c) => c.id === saved.id);
       const next = exists
@@ -398,6 +409,7 @@ export function App() {
     }
     try {
       await deleteConnection(id);
+      forgetSchema(id);
       setConnections((prev) => prev.filter((c) => c.id !== id));
       setTabs((prev) =>
         prev.map((t) => {
@@ -525,7 +537,7 @@ export function App() {
           sql: sqlToRun,
           readOnly,
           commandTimeoutSeconds: tab.commandTimeoutSeconds,
-          maxRowsPerResultSet: tab.maxRowsPerResultSet,
+          maxRowsPerResultSet: maxRowsFor(tab, conn),
           databaseOverride: dbOverride,
           includeStatistics: tab.includeStatistics,
           confirmDangerousWrite,
@@ -1098,7 +1110,7 @@ export function App() {
             <span>Max Rows:</span>
             <select
               aria-label="Max Rows Per Result Set"
-              value={activeTab.maxRowsPerResultSet}
+              value={maxRowsFor(activeTab, activeConnection)}
               onChange={(e) =>
                 updateTab(activeTab.id, (t) => ({
                   ...t,

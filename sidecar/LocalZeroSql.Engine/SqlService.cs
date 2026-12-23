@@ -45,6 +45,7 @@ public sealed class SqlService : ISqlService
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public SqlConnection? Connection { get; set; }
         public string NormalizedConnectionString { get; set; } = string.Empty;
+        public bool StatisticsOn { get; set; }
     }
 
     private readonly ConcurrentDictionary<string, ActiveQueryContext> _activeQueries = new();
@@ -498,6 +499,7 @@ public sealed class SqlService : ISqlService
                     var fresh = new SqlConnection(normalized);
                     await fresh.OpenAsync(linkedCts.Token);
                     pinnedSession.Connection = fresh;
+                    pinnedSession.StatisticsOn = false;
                     pinnedSession.NormalizedConnectionString = normalized;
                 }
 
@@ -528,18 +530,26 @@ public sealed class SqlService : ISqlService
             };
             activeConn.InfoMessage += infoHandler;
 
-            await using (var statsCmd = activeConn.CreateCommand())
+            // Only when it changes, because it costs a round trip. A pooled connection always starts with it off.
+            if (request.IncludeStatistics != (pinnedSession?.StatisticsOn ?? false))
             {
+                await using var statsCmd = activeConn.CreateCommand();
                 statsCmd.CommandText = request.IncludeStatistics
                     ? "SET STATISTICS IO ON; SET STATISTICS TIME ON;"
                     : "SET STATISTICS IO OFF; SET STATISTICS TIME OFF;";
                 await statsCmd.ExecuteNonQueryAsync(linkedCts.Token);
+                if (pinnedSession is not null)
+                {
+                    pinnedSession.StatisticsOn = request.IncludeStatistics;
+                }
             }
 
             var globalResultSetIndex = 0;
 
             foreach (var batch in batches)
             {
+                var isSingleSelect = SingleSelect.Is(batch.Sql);
+
                 for (var iteration = 0; iteration < batch.RepeatCount; iteration++)
                 {
                     linkedCts.Token.ThrowIfCancellationRequested();
@@ -612,10 +622,15 @@ public sealed class SqlService : ISqlService
                                 {
                                     AddMessage(new QueryMessage(
                                         Severity: "warning",
-                                        Text: $"Result set #{globalResultSetIndex} stopped at {maxRows:N0} rows (Max Rows). Anything after it in the same batch was cancelled and may not have run.",
+                                        Text: $"Result set #{globalResultSetIndex} shows the first {maxRows:N0} rows (Max Rows).",
                                         Timestamp: DateTimeOffset.UtcNow));
-                                    cmd.Cancel();
-                                    break;
+
+                                    // Otherwise let the server finish, so that later statements in the batch run
+                                    if (isSingleSelect)
+                                    {
+                                        cmd.Cancel();
+                                        break;
+                                    }
                                 }
                                 else
                                 {
@@ -690,7 +705,8 @@ public sealed class SqlService : ISqlService
             }
 
             // Query @@TRANCOUNT for pinned sessions so the UI can prominently warn about open transactions
-            if (usePinned && activeConn.State == ConnectionState.Open && !cancelled)
+            if (usePinned && activeConn.State == ConnectionState.Open && !cancelled &&
+                OpenTransactionProbe.MayHaveOpenTransaction(activeConn))
             {
                 try
                 {

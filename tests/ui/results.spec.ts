@@ -281,3 +281,62 @@ test("inline messages without stacking show with the open tab", async ({ page })
   await page.getByRole("button", { name: /Results 2/ }).click();
   await expect(page.getByRole("log", { name: "Messages after result set 2" })).toContainText("400 row(s)");
 });
+
+/** Marks the dev connection distant, records each query's row limit, and can stop Object Explorer answering. */
+async function openDistant(page: Page) {
+  await installMockHost(page);
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      maxRows: number[];
+      schemaHangs: boolean;
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args?: { input?: { maxRowsPerResultSet: number } }) => Promise<unknown> };
+    };
+    w.maxRows = [];
+    w.schemaHangs = sessionStorage.getItem("schemaHangs") === "true";
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "execute_query") w.maxRows.push(args!.input!.maxRowsPerResultSet);
+      if (cmd.startsWith("schema_") && w.schemaHangs) return new Promise(() => {});
+      const result = await original(cmd, args);
+      if (cmd !== "list_connections") return result;
+      return (result as { id: string }[]).map((c) => ({ ...c, distant: c.id === "c-dev" }));
+    };
+  });
+  await page.goto("/");
+  await expect(page.getByLabel("Active SQL Connection")).toHaveValue("c-dev");
+}
+
+const maxRows = (page: Page) => page.evaluate(() => (window as unknown as { maxRows: number[] }).maxRows);
+
+test("a distant connection shows Object Explorer from memory before the server answers", async ({ page }) => {
+  await openDistant(page);
+  const tree = page.locator("aside");
+  await expect(tree.getByText("Pharmacies", { exact: true })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("schemaHangs", "true"));
+  await page.reload();
+  await expect(tree.getByText("Pharmacies", { exact: true })).toBeVisible();
+});
+
+test("other connections leave no object names on this PC", async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator("aside").getByText("Pharmacies", { exact: true })).toBeVisible();
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  expect(keys.filter((k) => k.startsWith("localzerosql.schema."))).toEqual([]);
+});
+
+test("a distant connection loads 1,000 rows unless the tab says otherwise", async ({ page }) => {
+  await openDistant(page);
+  const limit = page.getByLabel("Max Rows Per Result Set");
+  await expect(limit).toHaveValue("1000");
+  await typeSql(page, GROUPED);
+  await page.keyboard.press("F5");
+  await expect.poll(() => maxRows(page)).toEqual([1000]);
+  await expect(cell(page, "Harbor Pharmacy")).toBeVisible();
+  await limit.selectOption("50000");
+  await page.locator(".monaco-editor .view-lines").first().click();
+  await page.keyboard.press("F5");
+  await expect.poll(() => maxRows(page)).toEqual([1000, 50000]);
+
+  await page.locator("aside").getByText("Claims DW (Staging)").click();
+  await expect(limit).toHaveValue("50000");
+});

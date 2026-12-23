@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -27,6 +27,7 @@ import {
   fetchSchemaObjects,
   fetchSchemas,
 } from "../lib/ipc";
+import { loadRemembered } from "../lib/schemaCache";
 import { updateSchemaAutocomplete } from "../monacoSetup";
 import type {
   ColumnNode,
@@ -121,48 +122,80 @@ export function Sidebar({
     });
   }, [schemas, objectsBySchema, columnsByObject]);
 
+  // Changes with the connection or database, so answers for the previous one are dropped when they arrive late
+  const loadIdRef = useRef(0);
+
   const loadSchemas = useCallback(
-    async (connectionId: string, dbOverride: string | null) => {
+    async (connectionId: string, dbOverride: string | null, distant: boolean) => {
+      const loadId = ++loadIdRef.current;
+      const isCurrent = () => loadIdRef.current === loadId;
       setLoadingSchemas(true);
       setSchemaError(null);
       setSchemas([]);
       setExpandedSchemas({});
       setObjectsBySchema({});
+      setLoadingObjects({});
       setExpandedObjects({});
       setColumnsByObject({});
       setIndexesByObject({});
+      setLoadingObjectDetails({});
+
+      const loadObjects = async (schemaName: string) => {
+        setLoadingObjects((prev) => ({ ...prev, [schemaName]: true }));
+        try {
+          await loadRemembered(
+            distant,
+            connectionId,
+            `objects/${dbOverride ?? ""}/${schemaName}`,
+            () => fetchSchemaObjects(connectionId, schemaName, dbOverride),
+            (objs) => {
+              if (isCurrent()) setObjectsBySchema((prev) => ({ ...prev, [schemaName]: objs }));
+            }
+          );
+        } finally {
+          if (isCurrent()) setLoadingObjects((prev) => ({ ...prev, [schemaName]: false }));
+        }
+      };
 
       try {
-        const list = await fetchSchemas(connectionId, dbOverride);
-        setSchemas(list);
-        const dbo = list.find((s) => s.name.toLowerCase() === "dbo");
-        if (dbo) {
-          setExpandedSchemas({ [dbo.name]: true });
-          setLoadingObjects((prev) => ({ ...prev, [dbo.name]: true }));
-          try {
-            const objs = await fetchSchemaObjects(connectionId, dbo.name, dbOverride);
-            setObjectsBySchema({ [dbo.name]: objs });
-          } finally {
-            setLoadingObjects((prev) => ({ ...prev, [dbo.name]: false }));
+        let dboObjects: Promise<void> | null = null;
+        await loadRemembered(
+          distant,
+          connectionId,
+          `schemas/${dbOverride ?? ""}`,
+          () => fetchSchemas(connectionId, dbOverride),
+          (list) => {
+            if (!isCurrent()) return;
+            setSchemas(list);
+            const dbo = list.find((s) => s.name.toLowerCase() === "dbo");
+            if (dbo && !dboObjects) {
+              setExpandedSchemas({ [dbo.name]: true });
+              dboObjects = loadObjects(dbo.name);
+              // Reported below; this only keeps an early failure from being unhandled
+              dboObjects.catch(() => {});
+            }
           }
-        }
+        );
+        await dboObjects;
       } catch (err) {
-        setSchemaError(err instanceof Error ? err.message : String(err));
+        if (isCurrent()) setSchemaError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingSchemas(false);
+        if (isCurrent()) setLoadingSchemas(false);
       }
     },
     []
   );
 
+  const activeDistant = activeConnection?.distant ?? false;
   useEffect(() => {
     if (!activeConnection) {
+      loadIdRef.current++;
       setSchemas([]);
       setSchemaError(null);
       return;
     }
-    void loadSchemas(activeConnection.id, activeDatabase);
-  }, [activeConnection?.id, activeDatabase, loadSchemas]);
+    void loadSchemas(activeConnection.id, activeDatabase, activeDistant);
+  }, [activeConnection?.id, activeDatabase, activeDistant, loadSchemas]);
 
   const toggleSchema = async (schemaName: string) => {
     if (!activeConnection) return;
@@ -170,18 +203,23 @@ export function Sidebar({
     setExpandedSchemas((prev) => ({ ...prev, [schemaName]: willExpand }));
 
     if (willExpand && !objectsBySchema[schemaName] && !loadingObjects[schemaName]) {
+      const loadId = loadIdRef.current;
+      const isCurrent = () => loadIdRef.current === loadId;
       setLoadingObjects((prev) => ({ ...prev, [schemaName]: true }));
       try {
-        const objs = await fetchSchemaObjects(
+        await loadRemembered(
+          activeDistant,
           activeConnection.id,
-          schemaName,
-          activeDatabase
+          `objects/${activeDatabase ?? ""}/${schemaName}`,
+          () => fetchSchemaObjects(activeConnection.id, schemaName, activeDatabase),
+          (objs) => {
+            if (isCurrent()) setObjectsBySchema((prev) => ({ ...prev, [schemaName]: objs }));
+          }
         );
-        setObjectsBySchema((prev) => ({ ...prev, [schemaName]: objs }));
       } catch (err) {
-        setSchemaError(err instanceof Error ? err.message : String(err));
+        if (isCurrent()) setSchemaError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingObjects((prev) => ({ ...prev, [schemaName]: false }));
+        if (isCurrent()) setLoadingObjects((prev) => ({ ...prev, [schemaName]: false }));
       }
     }
   };
@@ -199,27 +237,35 @@ export function Sidebar({
     setExpandedObjects((prev) => ({ ...prev, [key]: willExpand }));
 
     if (willExpand && !columnsByObject[key] && !loadingObjectDetails[key]) {
+      const loadId = loadIdRef.current;
+      const isCurrent = () => loadIdRef.current === loadId;
       setLoadingObjectDetails((prev) => ({ ...prev, [key]: true }));
       try {
-        const [cols, idxs] = await Promise.all([
-          fetchObjectColumns(activeConnection.id, obj.schema, obj.name, activeDatabase),
-          obj.objectType === "TABLE"
-            ? fetchObjectIndexes(
-                activeConnection.id,
-                obj.schema,
-                obj.name,
-                activeDatabase
-              ).catch(() => [] as IndexNode[])
-            : Promise.resolve([] as IndexNode[]),
-        ]);
-        setColumnsByObject((prev) => ({ ...prev, [key]: cols }));
-        if (idxs.length > 0) {
-          setIndexesByObject((prev) => ({ ...prev, [key]: idxs }));
-        }
+        await loadRemembered(
+          activeDistant,
+          activeConnection.id,
+          `details/${activeDatabase ?? ""}/${key}`,
+          async () => {
+            const [columns, indexes] = await Promise.all([
+              fetchObjectColumns(activeConnection.id, obj.schema, obj.name, activeDatabase),
+              obj.objectType === "TABLE"
+                ? fetchObjectIndexes(activeConnection.id, obj.schema, obj.name, activeDatabase).catch(
+                    () => [] as IndexNode[]
+                  )
+                : ([] as IndexNode[]),
+            ]);
+            return { columns, indexes };
+          },
+          ({ columns, indexes }) => {
+            if (!isCurrent()) return;
+            setColumnsByObject((prev) => ({ ...prev, [key]: columns }));
+            setIndexesByObject((prev) => ({ ...prev, [key]: indexes }));
+          }
+        );
       } catch (err) {
-        setSchemaError(err instanceof Error ? err.message : String(err));
+        if (isCurrent()) setSchemaError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingObjectDetails((prev) => ({ ...prev, [key]: false }));
+        if (isCurrent()) setLoadingObjectDetails((prev) => ({ ...prev, [key]: false }));
       }
     }
   };
@@ -379,7 +425,9 @@ export function Sidebar({
         {activeConnection && (
           <button
             type="button"
-            onClick={() => void loadSchemas(activeConnection.id, activeDatabase)}
+            onClick={() =>
+              void loadSchemas(activeConnection.id, activeDatabase, activeDistant)
+            }
             disabled={loadingSchemas}
             title="Refresh Schemas"
             className="p-1 rounded hover:bg-surface-800 text-ink-300 hover:text-ink-50 disabled:opacity-40 transition-colors"
@@ -414,7 +462,7 @@ export function Sidebar({
             Select or create a connection to browse schemas, tables, views, procedures,
             functions, columns, and indexes.
           </div>
-        ) : loadingSchemas ? (
+        ) : loadingSchemas && schemas.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-ink-400">
             <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
             <span>Loading schemas...</span>
@@ -432,7 +480,7 @@ export function Sidebar({
           <div className="space-y-0.5">
             {filteredSchemas.map((schema) => {
               const isExpanded = !!expandedSchemas[schema.name];
-              const isLoadingObjs = !!loadingObjects[schema.name];
+              const isLoadingObjs = !!loadingObjects[schema.name] && !objectsBySchema[schema.name];
               const rawObjs = objectsBySchema[schema.name] ?? [];
               const visibleObjs = normalizedFilter
                 ? rawObjs.filter(
@@ -485,7 +533,7 @@ export function Sidebar({
                           const isExpandable =
                             obj.objectType === "TABLE" || obj.objectType === "VIEW";
                           const objExpanded = !!expandedObjects[objKey];
-                          const isLoadingDetails = !!loadingObjectDetails[objKey];
+                          const isLoadingDetails = !!loadingObjectDetails[objKey] && !columnsByObject[objKey];
                           const cols = columnsByObject[objKey] ?? [];
                           const idxs = indexesByObject[objKey] ?? [];
 

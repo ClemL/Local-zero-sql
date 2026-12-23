@@ -151,6 +151,7 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - **Expanded Object Explorer:** Lazy tree for tables (with fast `sys.dm_db_partition_stats` approximate row counts & indexes), views, stored procedures, and functions, plus 1-click **SELECT TOP (1000) with explicit columns** and **Script DDL / Definition**.
 - **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, cell-range and row copy as comma-separated values, Copy TSV / Markdown / SQL `IN (...)`, per-column date and number display formats, optional stacked result sets and inline messages, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
 - **Execution Plans & Diagnostics:** `SET STATISTICS IO, TIME ON` toggle into Messages, plus Estimated Execution Plan viewer with statement cost/row/missing-index summaries and `.sqlplan` export.
+- **Distant Server Option:** Per connection: keeps a connection open, remembers Object Explorer names on this PC, and loads 1,000 rows by default.
 - **RAM-Only Session History:** In-memory query history drawer (never written to disk) with search and 1-click re-open.
 - **Missing-`WHERE` Write Safety Gate:** Detects `UPDATE` / `DELETE` statements lacking a top-level `WHERE` clause when Read-Only mode is off and requires explicit confirmation before execution.
 

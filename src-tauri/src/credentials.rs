@@ -10,6 +10,8 @@ pub struct SavedConnectionProfile {
     pub name: String,
     pub environment: String, // "dev" | "staging" | "prod"
     pub read_only: bool,
+    #[serde(default)]
+    pub distant: bool,
     pub data_source: String,
     pub initial_catalog: String,
     pub auth_mode: String,
@@ -23,6 +25,8 @@ pub struct SavedConnectionSummary {
     pub name: String,
     pub environment: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub distant: bool,
     pub data_source: String,
     pub initial_catalog: String,
     pub auth_mode: String,
@@ -35,6 +39,7 @@ impl From<&SavedConnectionProfile> for SavedConnectionSummary {
             name: profile.name.clone(),
             environment: profile.environment.clone(),
             read_only: profile.read_only,
+            distant: profile.distant,
             data_source: profile.data_source.clone(),
             initial_catalog: profile.initial_catalog.clone(),
             auth_mode: profile.auth_mode.clone(),
@@ -278,6 +283,7 @@ mod tests {
             name: "Analytics Prod".to_string(),
             environment: "prod".to_string(),
             read_only: true,
+            distant: true,
             data_source: "tcp:contoso.database.windows.net,1433".to_string(),
             initial_catalog: "Analytics".to_string(),
             auth_mode: "Entra ID (Interactive / WAM)".to_string(),
@@ -295,6 +301,7 @@ mod tests {
         let found = summaries.iter().find(|s| s.id == "test-conn-1").expect("summary found");
         assert_eq!(found.name, "Analytics Prod");
         assert!(found.read_only);
+        assert!(found.distant);
 
         let summary_json = serde_json::to_string(found).expect("serialize summary");
         assert!(!summary_json.contains("connectionString"));
