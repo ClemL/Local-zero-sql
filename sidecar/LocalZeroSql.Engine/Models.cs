@@ -100,7 +100,8 @@ public sealed record QueryMessage(
     int? State = null,
     int? LineNumber = null,
     string? Source = null,
-    DateTimeOffset? Timestamp = null);
+    DateTimeOffset? Timestamp = null,
+    int? AfterResultSets = null);
 
 public sealed record ExecuteQueryResult(
     string QueryId,
@@ -127,6 +128,10 @@ public sealed record CloseSessionParams(string SessionId);
 public sealed record CloseSessionResult(
     string SessionId,
     bool Closed);
+
+public sealed record DisconnectAllResult(
+    int CancelledQueries,
+    int ClosedSessions);
 
 public sealed record ClearTokenCacheResult(
     int SignedOutAccounts,

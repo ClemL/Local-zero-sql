@@ -15,6 +15,7 @@ import {
 import {
   cancelQuery,
   clearTokenCache,
+  disconnectAll,
   closeSession,
   deleteConnection,
   executeQuery,
@@ -25,6 +26,10 @@ import {
   isTauriRuntime,
   listConnections,
 } from "./lib/ipc";
+import { forgetSchema, loadRemembered } from "./lib/schemaCache";
+import { ChangeConnectionDialog } from "./components/ChangeConnectionDialog";
+import { MenuBar, type Menu } from "./components/MenuBar";
+import { OptionsDialog } from "./components/OptionsDialog";
 import { hasTextSelection } from "./lib/textSelection";
 import type { ColumnFormat } from "./lib/cellFormat";
 import type {
@@ -50,6 +55,9 @@ SELECT
     SYSUTCDATETIME() AS UtcNow;
 `;
 
+const MIN_FONT_SIZE = 10;
+const MAX_FONT_SIZE = 22;
+
 function loadInitialTheme(): ThemeMode {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -63,11 +71,35 @@ function loadInitialTheme(): ThemeMode {
 function loadInitialFontSize(): number {
   try {
     const raw = Number(window.localStorage.getItem(FONT_SIZE_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw >= 10 && raw <= 22) return raw;
+    if (Number.isFinite(raw) && raw >= MIN_FONT_SIZE && raw <= MAX_FONT_SIZE) return raw;
   } catch {
     // Ignore
   }
   return 13;
+}
+
+/** An on/off preference kept between sessions, off until the user turns it on. */
+function useStoredToggle(key: string): [boolean, () => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return window.localStorage.getItem(key) === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(key, String(on));
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [key, on]);
+  return [on, () => setOn((v) => !v)];
+}
+
+/** A tab's own Max Rows, or the default for its connection. */
+function maxRowsFor(tab: QueryTab, conn: SavedConnectionSummary | null | undefined): number {
+  return tab.maxRowsPerResultSet ?? (conn?.distant ? 1_000 : 100_000);
 }
 
 function createTab(
@@ -89,7 +121,7 @@ function createTab(
     openTransactionCount: 0,
     includeStatistics: false,
     commandTimeoutSeconds: 0,
-    maxRowsPerResultSet: 100_000,
+    maxRowsPerResultSet: null,
     isRunning: false,
     runningStartedAt: null,
     activeQueryId: null,
@@ -109,6 +141,8 @@ interface PendingDangerousExecution {
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [editorFontSize, setEditorFontSize] = useState<number>(loadInitialFontSize);
+  const [stackResults, toggleStackResults] = useStoredToggle("localzerosql.stackResults");
+  const [inlineMessages, toggleInlineMessages] = useStoredToggle("localzerosql.inlineMessages");
 
   const [connections, setConnections] = useState<SavedConnectionSummary[]>([]);
   const [tabs, setTabs] = useState<QueryTab[]>(() => [
@@ -135,6 +169,8 @@ export function App() {
   const [editingConnId, setEditingConnId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [changeConnectionOpen, setChangeConnectionOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [history, setHistory] = useState<QueryHistoryEntry[]>([]);
   const [pendingDanger, setPendingDanger] =
     useState<PendingDangerousExecution | null>(null);
@@ -244,10 +280,13 @@ export function App() {
 
     const connId = activeConnection.id;
     setLoadingDatabasesFor(connId);
-    void fetchDatabases(connId)
-      .then((dbs) => {
-        setDatabasesByConn((prev) => ({ ...prev, [connId]: dbs }));
-      })
+    void loadRemembered(
+      activeConnection.distant,
+      connId,
+      "databases",
+      () => fetchDatabases(connId),
+      (dbs) => setDatabasesByConn((prev) => ({ ...prev, [connId]: dbs }))
+    )
       .catch(() => {
         // Gracefully fall back to connection string InitialCatalog
       })
@@ -273,7 +312,52 @@ export function App() {
     }
   }, []);
 
+  /** A query needs a connection first: pick a saved one, or create the first. */
+  const askForConnection = useCallback(() => {
+    if (connections.length > 0) {
+      setChangeConnectionOpen(true);
+    } else {
+      setEditingConnId(null);
+      setModalOpen(true);
+    }
+  }, [connections.length]);
+
+  const handleDisconnectAll = async () => {
+    const running = tabs.filter((t) => t.isRunning).length;
+    const inTransaction = tabs.filter((t) => t.openTransactionCount > 0).length;
+    const losses = [
+      running > 0 && `cancels ${running} running query(s)`,
+      inTransaction > 0 && `ROLLS BACK open transactions in ${inTransaction} tab(s)`,
+    ].filter(Boolean);
+    if (losses.length > 0 && !window.confirm(`Disconnecting ${losses.join(" and ")}. Continue?`)) {
+      return;
+    }
+    try {
+      await disconnectAll();
+      setTabs((prev) =>
+        prev.map((t) => ({
+          ...t,
+          connectionId: null,
+          databaseOverride: null,
+          readOnlyOverride: null,
+          openTransactionCount: 0,
+        }))
+      );
+      setHostNotice("All queries disconnected. Choose a connection to run a query again.");
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSelectConnection = (connId: string) => {
+    if (
+      activeTab.openTransactionCount > 0 &&
+      !window.confirm(
+        `This tab has ${activeTab.openTransactionCount} open transaction(s). Changing the connection will ROLL BACK uncommitted changes. Continue?`
+      )
+    ) {
+      return;
+    }
     releasePinnedSessionIfOpen(activeTab);
     updateTab(activeTab.id, (t) => ({
       ...t,
@@ -344,6 +428,8 @@ export function App() {
   };
 
   const handleSavedConnection = (saved: SavedConnectionSummary) => {
+    // It may point at another server now, or no longer be distant
+    forgetSchema(saved.id);
     setConnections((prev) => {
       const exists = prev.some((c) => c.id === saved.id);
       const next = exists
@@ -377,6 +463,7 @@ export function App() {
     }
     try {
       await deleteConnection(id);
+      forgetSchema(id);
       setConnections((prev) => prev.filter((c) => c.id !== id));
       setTabs((prev) =>
         prev.map((t) => {
@@ -454,14 +541,14 @@ export function App() {
     }
   }, [handleOpenSqlInNewTab]);
 
-  const handleSaveSqlFile = useCallback(async () => {
+  const handleSaveSqlFile = useCallback(async (saveAs = false) => {
     const tab = tabs.find((t) => t.id === activeTabId);
     if (!tab) return;
     try {
       const defaultName = tab.title.endsWith(".sql")
         ? tab.title
         : `${tab.title.replace(/\s+/g, "_").toLowerCase()}.sql`;
-      const res = await saveSqlScriptToDisk(tab.sql, tab.filePath, defaultName);
+      const res = await saveSqlScriptToDisk(tab.sql, tab.filePath, defaultName, saveAs);
       if (res.saved) {
         updateTab(tab.id, (t) => ({
           ...t,
@@ -504,7 +591,7 @@ export function App() {
           sql: sqlToRun,
           readOnly,
           commandTimeoutSeconds: tab.commandTimeoutSeconds,
-          maxRowsPerResultSet: tab.maxRowsPerResultSet,
+          maxRowsPerResultSet: maxRowsFor(tab, conn),
           databaseOverride: dbOverride,
           includeStatistics: tab.includeStatistics,
           confirmDangerousWrite,
@@ -594,8 +681,7 @@ export function App() {
       const tab = tabs.find((t) => t.id === activeTabId);
       if (!tab || tab.isRunning) return;
       if (!tab.connectionId) {
-        setModalOpen(true);
-        setEditingConnId(null);
+        askForConnection();
         return;
       }
 
@@ -603,7 +689,7 @@ export function App() {
         sqlOverride ?? editorRef.current?.getExecutionSql() ?? tab.sql;
       await runExecuteInternal(tab, sqlToRun, false);
     },
-    [tabs, activeTabId, runExecuteInternal]
+    [tabs, activeTabId, runExecuteInternal, askForConnection]
   );
 
   const handleStreamExport = useCallback(
@@ -611,8 +697,7 @@ export function App() {
       const tab = tabs.find((t) => t.id === activeTabId);
       if (!tab || tab.isRunning) return;
       if (!tab.connectionId) {
-        setModalOpen(true);
-        setEditingConnId(null);
+        askForConnection();
         return;
       }
 
@@ -682,7 +767,7 @@ export function App() {
         }));
       }
     },
-    [tabs, activeTabId, connectionsById, updateTab]
+    [tabs, activeTabId, connectionsById, updateTab, askForConnection]
   );
 
   const handleEstimatedPlan = useCallback(
@@ -690,8 +775,7 @@ export function App() {
       const tab = tabs.find((t) => t.id === activeTabId);
       if (!tab || tab.isRunning) return;
       if (!tab.connectionId) {
-        setModalOpen(true);
-        setEditingConnId(null);
+        askForConnection();
         return;
       }
 
@@ -727,7 +811,7 @@ export function App() {
         }));
       }
     },
-    [tabs, activeTabId, updateTab]
+    [tabs, activeTabId, updateTab, askForConnection]
   );
 
   const handleCancel = useCallback(async () => {
@@ -771,10 +855,10 @@ export function App() {
       }
       if (key === "=" || key === "+") {
         e.preventDefault();
-        setEditorFontSize((s) => Math.min(22, s + 1));
+        setEditorFontSize((s) => Math.min(MAX_FONT_SIZE, s + 1));
       } else if (key === "-") {
         e.preventDefault();
-        setEditorFontSize((s) => Math.max(10, s - 1));
+        setEditorFontSize((s) => Math.max(MIN_FONT_SIZE, s - 1));
       } else if (key === "0") {
         e.preventDefault();
         setEditorFontSize(13);
@@ -843,12 +927,93 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  const closeDialog = (setDialogOpen: (open: boolean) => void) => {
+    setDialogOpen(false);
+    editorRef.current?.focus();
+  };
+
   const pendingDangerConn = pendingDanger
     ? connectionsById[pendingDanger.connectionId]
     : null;
 
+  const canRun = activeConnection !== null && !activeTab.isRunning;
+  const menus: Menu[] = [
+    {
+      label: "File",
+      accessKey: "f",
+      items: [
+        { label: "Open...", accessKey: "o", shortcut: "Ctrl+O", onSelect: () => void handleOpenSqlFile() },
+        { label: "Save", accessKey: "s", shortcut: "Ctrl+S", onSelect: () => void handleSaveSqlFile() },
+        { label: "Save As...", accessKey: "a", onSelect: () => void handleSaveSqlFile(true) },
+      ],
+    },
+    {
+      label: "Query",
+      accessKey: "q",
+      items: [
+        {
+          label: "Disconnect All Queries",
+          accessKey: "d",
+          disabled: tabs.every((t) => !t.connectionId),
+          onSelect: () => void handleDisconnectAll(),
+        },
+        {
+          label: "Change Connection...",
+          accessKey: "c",
+          disabled: activeTab.isRunning,
+          onSelect: askForConnection,
+        },
+        {
+          label: "Execute",
+          accessKey: "x",
+          shortcut: "F5",
+          startsGroup: true,
+          disabled: !canRun,
+          onSelect: () => void handleExecute(),
+        },
+        {
+          label: "Cancel Executing Query",
+          accessKey: "e",
+          shortcut: "Shift+F5",
+          disabled: !activeTab.activeQueryId,
+          onSelect: () => void handleCancel(),
+        },
+        {
+          label: "Display Estimated Plan",
+          accessKey: "p",
+          shortcut: "Ctrl+L",
+          disabled: !canRun,
+          onSelect: () => void handleEstimatedPlan(),
+        },
+      ],
+    },
+    {
+      label: "Tools",
+      accessKey: "t",
+      items: [
+        {
+          label: "Clear Entra Token Cache",
+          accessKey: "c",
+          onSelect: () => void handleClearTokenCache(),
+        },
+        {
+          label: "Options...",
+          accessKey: "o",
+          startsGroup: true,
+          onSelect: () => setOptionsOpen(true),
+        },
+      ],
+    },
+  ];
+
   return (
     <div className="h-screen w-screen flex flex-col bg-surface-950 text-ink-100 overflow-hidden">
+      <MenuBar
+        menus={menus}
+        suspended={
+          modalOpen || snippetsOpen || changeConnectionOpen || optionsOpen || pendingDanger !== null
+        }
+      />
       <ConnectionBar
         connections={connections}
         activeConnection={activeConnection}
@@ -861,6 +1026,10 @@ export function App() {
         usePinnedSession={activeTab.usePinnedSession}
         openTransactionCount={activeTab.openTransactionCount}
         includeStatistics={activeTab.includeStatistics}
+        stackResults={stackResults}
+        inlineMessages={inlineMessages}
+        onToggleStackResults={toggleStackResults}
+        onToggleInlineMessages={toggleInlineMessages}
         isRunning={activeTab.isRunning}
         isDirty={isDirty}
         sidebarOpen={sidebarOpen}
@@ -997,6 +1166,8 @@ export function App() {
                   plan={activeTab.lastPlan}
                   error={activeTab.lastError}
                   formatScope={activeTab.id}
+                  stackResults={stackResults}
+                  inlineMessages={inlineMessages}
                   columnFormats={columnFormats}
                   onColumnFormatChange={(key, format) =>
                     setColumnFormats((prev) => ({ ...prev, [key]: format }))
@@ -1071,7 +1242,7 @@ export function App() {
             <span>Max Rows:</span>
             <select
               aria-label="Max Rows Per Result Set"
-              value={activeTab.maxRowsPerResultSet}
+              value={maxRowsFor(activeTab, activeConnection)}
               onChange={(e) =>
                 updateTab(activeTab.id, (t) => ({
                   ...t,
@@ -1120,6 +1291,39 @@ export function App() {
         onInsertAtCursor={(sql) => editorRef.current?.insertAtCursor(sql)}
         onOpenInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
       />
+
+      {changeConnectionOpen && (
+        <ChangeConnectionDialog
+          connections={connections}
+          currentId={activeTab.connectionId}
+          onSelect={(id) => {
+            closeDialog(setChangeConnectionOpen);
+            if (id !== activeTab.connectionId) handleSelectConnection(id);
+          }}
+          onNewConnection={() => {
+            setChangeConnectionOpen(false);
+            setEditingConnId(null);
+            setModalOpen(true);
+          }}
+          onClose={() => closeDialog(setChangeConnectionOpen)}
+        />
+      )}
+
+      {optionsOpen && (
+        <OptionsDialog
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          fontSize={editorFontSize}
+          minFontSize={MIN_FONT_SIZE}
+          maxFontSize={MAX_FONT_SIZE}
+          onFontSizeChange={setEditorFontSize}
+          stackResults={stackResults}
+          onToggleStackResults={toggleStackResults}
+          inlineMessages={inlineMessages}
+          onToggleInlineMessages={toggleInlineMessages}
+          onClose={() => closeDialog(setOptionsOpen)}
+        />
+      )}
 
       {/* Dangerous Write (Missing WHERE) Confirmation Modal */}
       {pendingDanger && (

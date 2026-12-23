@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createColumnHelper,
   flexRender,
@@ -10,7 +10,6 @@ import {
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Braces,
@@ -21,7 +20,6 @@ import {
   FileJson,
   FileSpreadsheet,
   GitBranch,
-  Info,
   ListFilter,
   Loader2,
   Maximize2,
@@ -53,6 +51,7 @@ import {
 } from "../lib/cellFormat";
 import { hasTextSelection } from "../lib/textSelection";
 import { ColumnFormatPopover } from "./ColumnFormatPopover";
+import { MessageList } from "./MessageList";
 import type {
   EstimatedPlanResult,
   ExecuteQueryResult,
@@ -70,6 +69,10 @@ interface ResultsPaneProps {
   formatScope: string;
   columnFormats: Record<string, ColumnFormat>;
   onColumnFormatChange: (key: string, format: ColumnFormat) => void;
+  /** Show every result set in one scrolling view instead of a tab each. */
+  stackResults: boolean;
+  /** Show messages between the result sets, where the server sent them. */
+  inlineMessages: boolean;
 }
 
 /** A rectangle of cells, from where the drag started to where it is now (visible row and column indexes). */
@@ -114,6 +117,13 @@ const GUTTER_WIDTH = 56;
 const DEFAULT_COL_WIDTH = 165;
 const MIN_COL_WIDTH = 70;
 const MAX_COL_WIDTH = 720;
+/** Header plus a horizontal scrollbar. */
+const GRID_CHROME_HEIGHT = 54;
+/** Room for the "0 rows" text. */
+const EMPTY_GRID_ROWS = 2;
+const MIN_STACKED_GRID_HEIGHT = 180;
+const NO_ROWS: CellValue[][] = [];
+const NO_SELECTED_ROWS = new Set<number>();
 const FORMAT_OPEN_DELAY_MS = 250;
 const FORMAT_CLOSE_DELAY_MS = 200;
 
@@ -202,22 +212,34 @@ function computeColumnAggregates(
 }
 
 interface VirtualGridProps {
+  /** Position in the result, to tell stacked grids apart. */
+  index: number;
   resultSet: ResultSetPayload;
+  /** Shares the pane with other grids, so take no more height than the rows need. */
+  stacked: boolean;
+  /** Stacked and the one that copy, export and the footer apply to. */
+  highlighted: boolean;
+  onFocus: (index: number) => void;
   globalFilter: string;
   selectedRowIndices: Set<number>;
   onRowGutterClick: (rowIndex: number, e: React.MouseEvent) => void;
   onToggleSelectAll: (visibleCount: number) => void;
-  onVisibleRowsChange: (rows: CellValue[][]) => void;
+  onVisibleRowsChange: (index: number, rows: CellValue[][]) => void;
   onSelectCell: (info: SelectedCellInfo) => void;
   onInspectCell: (info: SelectedCellInfo) => void;
   cellRange: CellRange | null;
   onCellRangeChange: (range: CellRange) => void;
-  formats: (ColumnFormat | null)[];
-  onFormatChange: (colIndex: number, format: ColumnFormat) => void;
+  formatScope: string;
+  columnFormats: Record<string, ColumnFormat>;
+  onColumnFormatChange: (key: string, format: ColumnFormat) => void;
 }
 
 function VirtualResultGrid({
+  index,
   resultSet,
+  stacked,
+  highlighted,
+  onFocus,
   globalFilter,
   selectedRowIndices,
   onRowGutterClick,
@@ -227,9 +249,29 @@ function VirtualResultGrid({
   onInspectCell,
   cellRange,
   onCellRangeChange,
-  formats,
-  onFormatChange,
+  formatScope,
+  columnFormats,
+  onColumnFormatChange,
 }: VirtualGridProps) {
+  // Keyed by name and type, so a format survives re-running the query; the counter separates duplicate names
+  const formatKeys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return resultSet.columns.map((col) => {
+      const base = `${formatScope}|rs_${index}|${col.name}|${col.dataTypeName}`;
+      const nth = seen.get(base) ?? 0;
+      seen.set(base, nth + 1);
+      return `${base}|${nth}`;
+    });
+  }, [resultSet, index, formatScope]);
+
+  const formats = useMemo(
+    () =>
+      resultSet.columns.map(
+        (col, i) => columnFormats[formatKeys[i]] ?? defaultFormatFor(col.dataTypeName)
+      ),
+    [resultSet, columnFormats, formatKeys]
+  );
+
   const [sorting, setSorting] = useState<SortingState>([]);
   const [colWidths, setColWidths] = useState<number[]>(() =>
     resultSet.columns.map((c) => estimateColumnWidth(c.name, c.dataTypeName))
@@ -340,8 +382,8 @@ function VirtualResultGrid({
   const { rows } = table.getRowModel();
 
   useEffect(() => {
-    onVisibleRowsChange(rows.map((r) => r.original));
-  }, [rows, onVisibleRowsChange]);
+    onVisibleRowsChange(index, rows.map((r) => r.original));
+  }, [index, rows, onVisibleRowsChange]);
 
   const startColumnResize = (colIdx: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -407,12 +449,24 @@ function VirtualResultGrid({
   const virtualRows = rowVirtualizer.getVirtualItems();
   const selection = cellRange ? rangeBounds(cellRange) : null;
   const openFormat = formatMenu ? formats[formatMenu.colIndex] : null;
+  const fullHeight = GRID_CHROME_HEIGHT + Math.max(rows.length, EMPTY_GRID_ROWS) * ROW_HEIGHT;
 
   return (
     <div
       ref={scrollRef}
+      role="region"
+      aria-label={`Result set ${index + 1}`}
       onScroll={closeFormatMenu}
-      className="flex-1 min-h-0 overflow-auto bg-surface-950 relative"
+      onMouseDownCapture={() => onFocus(index)}
+      onFocusCapture={() => onFocus(index)}
+      style={
+        stacked
+          ? { minHeight: Math.min(fullHeight, MIN_STACKED_GRID_HEIGHT), maxHeight: fullHeight }
+          : undefined
+      }
+      className={`flex-1 overflow-auto bg-surface-950 relative ${
+        stacked ? "border-l-2 border-b border-b-border-strong" : "min-h-0"
+      } ${stacked ? (highlighted ? "border-l-sky-500" : "border-l-transparent") : ""}`}
     >
       <div style={{ width: `${totalWidth}px`, minWidth: "100%" }}>
         {/* Sticky Column Header with Draggable Resizers */}
@@ -610,7 +664,7 @@ function VirtualResultGrid({
           dataTypeName={resultSet.columns[formatMenu.colIndex].dataTypeName}
           anchor={formatMenu.anchor}
           format={openFormat}
-          onChange={(next) => onFormatChange(formatMenu.colIndex, next)}
+          onChange={(next) => onColumnFormatChange(formatKeys[formatMenu.colIndex], next)}
           onMouseEnter={() => window.clearTimeout(formatMenuTimer.current)}
           onMouseLeave={() => scheduleFormatMenu(null)}
         />
@@ -629,7 +683,10 @@ export function ResultsPane({
   formatScope,
   columnFormats,
   onColumnFormatChange,
+  stackResults,
+  inlineMessages,
 }: ResultsPaneProps) {
+  // "rs_0" is a result set: the open tab, or the grid last clicked when they are stacked
   const [activeView, setActiveView] = useState<string>("messages");
   const [gridFilter, setGridFilter] = useState("");
   const [selectedCell, setSelectedCell] = useState<SelectedCellInfo | null>(null);
@@ -637,7 +694,7 @@ export function ResultsPane({
   const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(
     () => new Set()
   );
-  const [visibleRows, setVisibleRows] = useState<CellValue[][]>([]);
+  const [visibleRowsBySet, setVisibleRowsBySet] = useState<Record<number, CellValue[][]>>({});
   const lastClickedRowRef = useRef<number | null>(null);
   // Selecting rows clears the range and selecting cells replaces the rows as what gets copied
   const [cellRange, setCellRange] = useState<CellRange | null>(null);
@@ -664,13 +721,28 @@ export function ResultsPane({
     window.setTimeout(() => setToast(null), 4000);
   }, []);
 
-  useEffect(() => {
+  const clearSelection = useCallback(() => {
     setSelectedCell(null);
-    setInspectedCell(null);
     setSelectedRowIndices(new Set());
     setCellRange(null);
     lastClickedRowRef.current = null;
+  }, []);
+
+  const handleVisibleRowsChange = useCallback(
+    (index: number, rows: CellValue[][]) =>
+      setVisibleRowsBySet((prev) => ({ ...prev, [index]: rows })),
+    []
+  );
+
+  useEffect(() => {
+    clearSelection();
+    setInspectedCell(null);
     setGridFilter("");
+    // Let go of the rows of result sets the new result does not have
+    const count = result?.resultSets.length ?? 0;
+    setVisibleRowsBySet((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([index]) => Number(index) < count))
+    );
 
     if (error) {
       setActiveView("messages");
@@ -681,7 +753,7 @@ export function ResultsPane({
     } else {
       setActiveView("messages");
     }
-  }, [result, plan, error]);
+  }, [result, plan, error, clearSelection]);
 
   useEffect(() => {
     if (plan && plan.planXmls.length > 0) {
@@ -689,33 +761,49 @@ export function ResultsPane({
     }
   }, [plan]);
 
-  const activeResultSet = useMemo(() => {
-    if (!result || !activeView.startsWith("rs_")) return null;
-    const idx = Number(activeView.slice(3));
-    return result.resultSets[idx] ?? null;
-  }, [result, activeView]);
+  const activeIndex = activeView.startsWith("rs_") ? Number(activeView.slice(3)) : -1;
+  const activeResultSet = result?.resultSets[activeIndex] ?? null;
+  const visibleRows = visibleRowsBySet[activeIndex] ?? NO_ROWS;
+  const isStacked = stackResults && (result?.resultSets.length ?? 0) > 1;
 
-  // Row and column positions mean something else once the grid shows another result set or other rows
-  useEffect(() => setCellRange(null), [activeView, gridFilter]);
-
-  // Keyed by name and type, so a format survives re-running the query; the counter separates duplicate names
-  const formatKeys = useMemo(() => {
-    const seen = new Map<string, number>();
-    return (activeResultSet?.columns ?? []).map((col) => {
-      const base = `${formatScope}|${activeView}|${col.name}|${col.dataTypeName}`;
-      const nth = seen.get(base) ?? 0;
-      seen.set(base, nth + 1);
-      return `${base}|${nth}`;
-    });
-  }, [activeResultSet, activeView, formatScope]);
-
-  const formats = useMemo(
-    () =>
-      (activeResultSet?.columns ?? []).map(
-        (col, i) => columnFormats[formatKeys[i]] ?? defaultFormatFor(col.dataTypeName)
-      ),
-    [activeResultSet, columnFormats, formatKeys]
+  // Only one grid at a time has a selection. A ref, because a click calls this twice (mouse down, then
+  // focus) and the second call must not clear what the first one selected.
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const focusResultSet = useCallback(
+    (index: number) => {
+      if (activeIndexRef.current === index) return;
+      activeIndexRef.current = index;
+      clearSelection();
+      setActiveView(`rs_${index}`);
+    },
+    [clearSelection]
   );
+
+  // Row positions mean something else once the grids show other rows
+  useEffect(() => setCellRange(null), [gridFilter]);
+
+  /** Messages the server sent after `count` result sets had started. */
+  const messagesAfter = (count: number) =>
+    inlineMessages && result
+      ? result.messages.filter(
+          (m) =>
+            Math.min(m.afterResultSets ?? result.resultSets.length, result.resultSets.length) === count
+        )
+      : [];
+
+  const renderInlineMessages = (count: number) => {
+    const messages = messagesAfter(count);
+    return messages.length === 0 ? null : (
+      <div
+        role="log"
+        aria-label={count === 0 ? "Messages before the results" : `Messages after result set ${count}`}
+        className="shrink-0 max-h-40 overflow-auto px-3 py-1.5 font-mono text-xs space-y-0.5 bg-surface-900 border-b border-border-strong"
+      >
+        <MessageList messages={messages} onJumpToLine={onJumpToLine} />
+      </div>
+    );
+  };
 
   const errorCount = useMemo(() => {
     const msgErrors =
@@ -911,14 +999,31 @@ export function ResultsPane({
       {/* Results Tab Header */}
       <div className="h-9 px-2 bg-surface-900 border-b border-border-subtle flex items-center justify-between gap-2 shrink-0 select-none">
         <div className="flex items-center gap-1 overflow-x-auto">
-          {result?.resultSets.map((rs, idx) => {
+          {isStacked && result && (
+            <button
+              type="button"
+              onClick={() => activeIndex < 0 && focusResultSet(0)}
+              className={`h-7 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                activeResultSet
+                  ? "bg-surface-800 text-ink-50"
+                  : "text-ink-400 hover:text-ink-200 hover:bg-surface-850"
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5 text-sky-400" />
+              <span>Results</span>
+              <span className="font-mono text-[10px] text-ink-400">
+                ({result.resultSets.length} sets)
+              </span>
+            </button>
+          )}
+          {!isStacked && result?.resultSets.map((rs, idx) => {
             const key = `rs_${idx}`;
             const isActive = activeView === key;
             return (
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveView(key)}
+                onClick={() => focusResultSet(idx)}
                 className={`h-7 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                   isActive
                     ? "bg-surface-800 text-ink-50"
@@ -1109,22 +1214,37 @@ export function ResultsPane({
         </div>
       ) : activeResultSet ? (
         <>
-          <VirtualResultGrid
-            resultSet={activeResultSet}
-            globalFilter={gridFilter}
-            selectedRowIndices={selectedRowIndices}
-            onRowGutterClick={handleRowGutterClick}
-            onToggleSelectAll={handleToggleSelectAll}
-            onVisibleRowsChange={setVisibleRows}
-            onSelectCell={setSelectedCell}
-            onInspectCell={setInspectedCell}
-            cellRange={cellRange}
-            onCellRangeChange={setCellRange}
-            formats={formats}
-            onFormatChange={(colIndex, format) =>
-              onColumnFormatChange(formatKeys[colIndex], format)
-            }
-          />
+          <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
+            {(isStacked || activeIndex === 0) && renderInlineMessages(0)}
+            {result?.resultSets.map((rs, idx) => {
+              const isActive = idx === activeIndex;
+              if (!isStacked && !isActive) return null;
+              return (
+                <Fragment key={idx}>
+                  <VirtualResultGrid
+                    index={idx}
+                    resultSet={rs}
+                    stacked={isStacked}
+                    highlighted={isActive}
+                    onFocus={focusResultSet}
+                    globalFilter={gridFilter}
+                    selectedRowIndices={isActive ? selectedRowIndices : NO_SELECTED_ROWS}
+                    onRowGutterClick={handleRowGutterClick}
+                    onToggleSelectAll={handleToggleSelectAll}
+                    onVisibleRowsChange={handleVisibleRowsChange}
+                    onSelectCell={setSelectedCell}
+                    onInspectCell={setInspectedCell}
+                    cellRange={isActive ? cellRange : null}
+                    onCellRangeChange={setCellRange}
+                    formatScope={formatScope}
+                    columnFormats={columnFormats}
+                    onColumnFormatChange={onColumnFormatChange}
+                  />
+                  {renderInlineMessages(idx + 1)}
+                </Fragment>
+              );
+            })}
+          </div>
 
           {/* Instant Selection Aggregates + Cell Inspector Footer */}
           {(selectedCell || columnAggregates) && (
@@ -1324,55 +1444,7 @@ export function ResultsPane({
           )}
 
           {result && result.messages.length > 0 ? (
-            result.messages.map((msg, i) => {
-              const Icon =
-                msg.severity === "error"
-                  ? XCircle
-                  : msg.severity === "warning"
-                    ? AlertTriangle
-                    : Info;
-              const color =
-                msg.severity === "error"
-                  ? "text-red-300"
-                  : msg.severity === "warning"
-                    ? "text-amber-300"
-                    : "text-ink-200";
-              const isJumpable =
-                msg.lineNumber != null &&
-                msg.lineNumber > 0 &&
-                msg.severity !== "info";
-
-              return (
-                <div
-                  key={i}
-                  onClick={
-                    isJumpable
-                      ? () => onJumpToLine(msg.lineNumber!)
-                      : undefined
-                  }
-                  title={
-                    isJumpable
-                      ? `Click to jump to line ${msg.lineNumber} in editor`
-                      : undefined
-                  }
-                  className={`flex items-start gap-2 rounded px-1.5 py-0.5 ${color} ${
-                    isJumpable
-                      ? "cursor-pointer hover:bg-surface-850 transition-colors"
-                      : ""
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
-                  <span className="whitespace-pre-wrap break-words flex-1">
-                    {msg.text}
-                  </span>
-                  {isJumpable && (
-                    <span className="px-1.5 py-0.2 rounded bg-red-500/15 border border-red-500/30 text-[10px] text-red-300 shrink-0">
-                      Line {msg.lineNumber} ↗
-                    </span>
-                  )}
-                </div>
-              );
-            })
+            <MessageList messages={result.messages} onJumpToLine={onJumpToLine} />
           ) : !error ? (
             <div className="h-full flex items-center justify-center text-ink-500 font-sans text-xs">
               Execute a T-SQL query (F5 / Ctrl+Enter), inspect an Estimated Plan

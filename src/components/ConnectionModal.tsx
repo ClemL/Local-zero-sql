@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Loader2,
   PlugZap,
@@ -67,6 +68,7 @@ export function ConnectionModal({
   const [name, setName] = useState("");
   const [environment, setEnvironment] = useState<EnvironmentKind>("dev");
   const [readOnly, setReadOnly] = useState(false);
+  const [distant, setDistant] = useState(false);
   const [connectionString, setConnectionString] = useState("");
   const [showSecret, setShowSecret] = useState(true);
 
@@ -88,6 +90,7 @@ export function ConnectionModal({
       setName("");
       setEnvironment("dev");
       setReadOnly(false);
+      setDistant(false);
       setConnectionString(TEMPLATES[0].connectionString);
       setShowSecret(true);
       return;
@@ -104,6 +107,7 @@ export function ConnectionModal({
         setName(profile.name);
         setEnvironment(profile.environment);
         setReadOnly(profile.readOnly);
+        setDistant(profile.distant);
         setConnectionString(profile.connectionString);
       })
       .catch((err) => {
@@ -177,6 +181,7 @@ export function ConnectionModal({
         name: name.trim(),
         environment,
         readOnly,
+        distant,
         connectionString: connectionString.trim(),
       });
       onSaved(saved);
@@ -400,6 +405,26 @@ export function ConnectionModal({
               </div>
             </label>
 
+            <label className="flex items-start gap-2.5 p-2.5 rounded bg-surface-950/70 border border-border-subtle cursor-pointer">
+              <input
+                type="checkbox"
+                checked={distant}
+                onChange={(e) => setDistant(e.target.checked)}
+                className="mt-0.5 accent-sky-500"
+              />
+              <div className="text-xs">
+                <div className="font-medium text-ink-100 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-sky-400" />
+                  Distant Server
+                </div>
+                <div className="text-[11px] text-ink-400 mt-0.5">
+                  Keeps a connection open, remembers database, table and column names on this
+                  PC, and loads 1,000 rows by default. An open connection can stop an Azure
+                  serverless database from pausing.
+                </div>
+              </div>
+            </label>
+
             {/* Test Result / Error Feedback */}
             {testResult && (
               <div
@@ -447,7 +472,7 @@ export function ConnectionModal({
             <div className="pt-2 border-t border-border-subtle flex items-center justify-between gap-2">
               <div className="text-[11px] text-ink-400 flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Encrypted via Windows Credential Manager (zero plaintext on disk)</span>
+                <span>Connection string is encrypted in Windows Credential Manager</span>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">

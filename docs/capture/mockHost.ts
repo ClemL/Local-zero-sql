@@ -10,9 +10,9 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
 
     type Row = (string | number | boolean | null)[];
     const connections = [
-      { id: "c-dev", name: "Claims DW (Dev)", environment: "dev", readOnly: false, dataSource: "sql-dev.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
-      { id: "c-stg", name: "Claims DW (Staging)", environment: "staging", readOnly: false, dataSource: "sql-stg.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
-      { id: "c-prod", name: "Claims DW (Prod)", environment: "prod", readOnly: true, dataSource: "sql-prod.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-dev", name: "Claims DW (Dev)", environment: "dev", readOnly: false, distant: false, dataSource: "sql-dev.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-stg", name: "Claims DW (Staging)", environment: "staging", readOnly: false, distant: false, dataSource: "sql-stg.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
+      { id: "c-prod", name: "Claims DW (Prod)", environment: "prod", readOnly: true, distant: false, dataSource: "sql-prod.example.com", initialCatalog: "ClaimsDW", authMode: "ActiveDirectoryInteractive" },
     ];
     const pharmacies = ["Harbor Pharmacy", "Main St Drug", "Lakeside Rx", "Riverside Pharmacy", "Elm Street Apothecary", "Northgate Pharmacy", "Bayview Drug", "Oak Hill Pharmacy"];
     const states = ["MA", "NH", "RI", "CT"];
@@ -86,6 +86,19 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
       if (/FROM\s+dbo\.Clams/i.test(sql)) {
         return { ...base, messages: [{ severity: "error", text: "Invalid object name 'dbo.Clams'.", number: 208, state: 1, lineNumber: 3, source: "Core Microsoft SqlClient Data Provider" }], elapsedMs: 41 };
       }
+      if ((sql.match(/\bselect\b/gi)?.length ?? 0) > 1) {
+        const detail = claimsDetail();
+        return {
+          ...base,
+          resultSets: [{ ...claimsByPharmacy(), rows: claimsByPharmacy().rows.slice(0, 3) }, { ...detail, resultSetIndex: 1 }],
+          messages: [
+            { ...info("Starting"), afterResultSets: 0 },
+            { ...info("(3 row(s) returned)"), afterResultSets: 1 },
+            { ...info("Between the queries"), afterResultSets: 1 },
+            { ...info(`(${detail.rows.length} row(s) returned)`), afterResultSets: 2 },
+          ],
+        };
+      }
       if (/GROUP BY/i.test(sql)) {
         const set = claimsByPharmacy();
         const messages = [info(`(${set.rows.length} rows affected)`)];
@@ -152,6 +165,7 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
       execute_query: (a) => execute(a.input as never),
       cancel_query: (a) => ({ queryId: a.queryId, found: true, cancelled: true }),
       clear_token_cache: () => ({ signedOutAccounts: 1, closedSessionIds: [], warning: null }),
+      disconnect_all: () => ({ cancelledQueries: 0, closedSessions: 0 }),
       close_session: (a) => ({ sessionId: a.sessionId, closed: true }),
       check_query_safety: (a) => {
         const sql = String(a.sql);

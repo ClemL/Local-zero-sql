@@ -53,7 +53,14 @@ server.
   default credential chain, service principal), Windows integrated security or SQL authentication.
 - **Test** connects and reports the server version and the time it took.
 - Connection strings are stored encrypted in Windows Credential Manager.
-- The **key** button clears the Entra ID token cache after your groups or roles change. It signs the accounts
+- **Distant Server** is for a database far away, where every trip to the server is slow. It keeps a connection
+  open instead of signing in again after a few minutes, shows Object Explorer from memory while the current
+  version loads, and sets **Max Rows** to 1,000 unless you choose another value. The database, schema, table and
+  column names are stored unencrypted on this PC until you edit or delete the connection. An open connection
+  can stop an Azure serverless database from pausing.
+- **Query > Disconnect All Queries** cancels running queries, closes every connection to every server and leaves
+  each tab without one. It asks first if a query is running or a transaction is open.
+- The **key** button, or **Tools > Clear Entra Token Cache**, clears the Entra ID token cache after your groups or roles change. It signs the accounts
   out of the app and closes pooled connections and pinned Entra sessions, which rolls back their open
   transactions. **Active Directory Default** may take its token from another tool, such as the Azure CLI;
   sign in again there too. A new group can take a few minutes to reach new tokens.
@@ -75,6 +82,11 @@ server.
 
 ![A 400-row result in the grid, with a NULL shown in the last column](images/results-grid.png)
 
+- **Stack** in the toolbar shows every result set in one view, one above the other, instead of a tab each.
+  Copy, export and the footer apply to the grid you last clicked, marked with a blue edge.
+- **Inline** in the toolbar shows messages with the results, in the order the server sent them. The app
+  remembers both settings, and both start off.
+- **Max Rows** limits how many rows of each result are shown. Later statements in the same batch still run.
 - Virtualized, so 50,000 rows and more scroll smoothly.
 - Sort, filter, drag to resize, double-click to fit a column.
 - Select cells or rows for **Count**, **Non-Null**, **Distinct**, **Sum**, **Avg**, **Min** and **Max**.
@@ -147,6 +159,9 @@ one-click reopen. It lives in memory only and is never written to disk.
 
 | Key | Action |
 | --- | --- |
+| **Alt+F** | File menu: **O** Open, **S** Save, **A** Save As |
+| **Alt+Q** | Query menu: **D** Disconnect All Queries, **C** Change Connection, **X** Execute, **E** Cancel, **P** Estimated Plan |
+| **Alt+T** | Tools menu: **C** Clear Entra Token Cache, **O** Options |
 | **F5** or **Ctrl+Enter** | Run the selection, or the whole tab |
 | **Shift+F5**, or **Ctrl+C** while a query runs | Cancel the running query |
 | **Ctrl+L** | Estimated plan |
@@ -172,3 +187,4 @@ is remembered.
 - Connection strings are encrypted in Windows Credential Manager; nothing secret is written to a file.
 - The Read-Only guard and the missing-WHERE check run on your PC before the server is contacted.
 - Query history is in memory only.
+- Database object names are written to disk only for connections marked **Distant Server**.

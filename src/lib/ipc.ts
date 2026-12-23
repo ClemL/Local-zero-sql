@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   CancelQueryResult,
   ClearTokenCacheResult,
+  DisconnectAllResult,
   CloseSessionResult,
   ColumnNode,
   DangerousWriteCheckResult,
@@ -105,6 +106,11 @@ export async function cancelQuery(queryId: string): Promise<CancelQueryResult> {
 export async function closeSession(sessionId: string): Promise<CloseSessionResult> {
   assertTauri();
   return invoke<CloseSessionResult>("close_session", { sessionId });
+}
+
+export async function disconnectAll(): Promise<DisconnectAllResult> {
+  assertTauri();
+  return invoke<DisconnectAllResult>("disconnect_all");
 }
 
 export async function clearTokenCache(): Promise<ClearTokenCacheResult> {

@@ -20,6 +20,7 @@ public interface ISqlService
     Task<EstimatedPlanResult> GetEstimatedPlanAsync(EstimatedPlanParams request, CancellationToken ct = default);
     Task<CloseSessionResult> CloseSessionAsync(string sessionId);
     Task CloseAllSessionsAsync();
+    Task<DisconnectAllResult> DisconnectAllAsync();
     Task<ClearTokenCacheResult> ClearTokenCacheAsync();
     CancelQueryResult CancelQuery(string queryId);
     IReadOnlyList<SqlBatch> SplitBatches(string sql);
@@ -45,6 +46,7 @@ public sealed class SqlService : ISqlService
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public SqlConnection? Connection { get; set; }
         public string NormalizedConnectionString { get; set; } = string.Empty;
+        public bool StatisticsOn { get; set; }
     }
 
     private readonly ConcurrentDictionary<string, ActiveQueryContext> _activeQueries = new();
@@ -361,6 +363,19 @@ public sealed class SqlService : ISqlService
     }
 
     /// <summary>
+    /// Leaves no connection to any server: cancels running queries, closes pinned sessions, which rolls back
+    /// their open transactions, and empties the pools.
+    /// </summary>
+    public async Task<DisconnectAllResult> DisconnectAllAsync()
+    {
+        var cancelled = _activeQueries.Keys.Count(id => CancelQuery(id).Cancelled);
+        var pinned = _pinnedSessions.Count;
+        await CloseAllSessionsAsync();
+        SqlConnection.ClearAllPools();
+        return new DisconnectAllResult(cancelled, pinned);
+    }
+
+    /// <summary>
     /// Forgets Entra ID tokens and every connection opened with one: a connection keeps the permissions of the
     /// token it signed in with, whether it is pooled or pinned to a tab.
     /// </summary>
@@ -471,6 +486,11 @@ public sealed class SqlService : ISqlService
         SqlInfoMessageEventHandler? infoHandler = null;
         SqlConnection? activeConn = null;
 
+        // Counted from a result set's first row, because the server's messages about it can arrive while it is read
+        var startedResultSets = 0;
+        void AddMessage(QueryMessage message) =>
+            messages.Add(message with { AfterResultSets = startedResultSets });
+
         try
         {
             var normalized = NormalizeConnectionString(request.ConnectionString, databaseOverride: request.DatabaseOverride);
@@ -493,6 +513,7 @@ public sealed class SqlService : ISqlService
                     var fresh = new SqlConnection(normalized);
                     await fresh.OpenAsync(linkedCts.Token);
                     pinnedSession.Connection = fresh;
+                    pinnedSession.StatisticsOn = false;
                     pinnedSession.NormalizedConnectionString = normalized;
                 }
 
@@ -511,7 +532,7 @@ public sealed class SqlService : ISqlService
                 foreach (SqlError err in args.Errors)
                 {
                     var severity = err.Class > 10 ? "error" : "info";
-                    messages.Add(new QueryMessage(
+                    AddMessage(new QueryMessage(
                         Severity: severity,
                         Text: err.Message,
                         Number: err.Number,
@@ -523,18 +544,26 @@ public sealed class SqlService : ISqlService
             };
             activeConn.InfoMessage += infoHandler;
 
-            await using (var statsCmd = activeConn.CreateCommand())
+            // Only when it changes, because it costs a round trip. A pooled connection always starts with it off.
+            if (request.IncludeStatistics != (pinnedSession?.StatisticsOn ?? false))
             {
+                await using var statsCmd = activeConn.CreateCommand();
                 statsCmd.CommandText = request.IncludeStatistics
                     ? "SET STATISTICS IO ON; SET STATISTICS TIME ON;"
                     : "SET STATISTICS IO OFF; SET STATISTICS TIME OFF;";
                 await statsCmd.ExecuteNonQueryAsync(linkedCts.Token);
+                if (pinnedSession is not null)
+                {
+                    pinnedSession.StatisticsOn = request.IncludeStatistics;
+                }
             }
 
             var globalResultSetIndex = 0;
 
             foreach (var batch in batches)
             {
+                var isSingleSelect = SingleSelect.Is(batch.Sql);
+
                 for (var iteration = 0; iteration < batch.RepeatCount; iteration++)
                 {
                     linkedCts.Token.ThrowIfCancellationRequested();
@@ -552,6 +581,7 @@ public sealed class SqlService : ISqlService
                         {
                             if (reader.FieldCount > 0)
                             {
+                                startedResultSets++;
                                 var columns = new List<ResultColumn>(reader.FieldCount);
                                 var schemaTable = reader.CanGetColumnSchema()
                                     ? await reader.GetColumnSchemaAsync(linkedCts.Token)
@@ -604,16 +634,21 @@ public sealed class SqlService : ISqlService
 
                                 if (truncated)
                                 {
-                                    messages.Add(new QueryMessage(
+                                    AddMessage(new QueryMessage(
                                         Severity: "warning",
-                                        Text: $"Result set #{globalResultSetIndex} truncated at {maxRows:N0} rows (safety limit).",
+                                        Text: $"Result set #{globalResultSetIndex} shows the first {maxRows:N0} rows (Max Rows).",
                                         Timestamp: DateTimeOffset.UtcNow));
-                                    cmd.Cancel();
-                                    break;
+
+                                    // Otherwise let the server finish, so that later statements in the batch run
+                                    if (isSingleSelect)
+                                    {
+                                        cmd.Cancel();
+                                        break;
+                                    }
                                 }
                                 else
                                 {
-                                    messages.Add(new QueryMessage(
+                                    AddMessage(new QueryMessage(
                                         Severity: "info",
                                         Text: $"({totalRead} row(s) returned)",
                                         Timestamp: DateTimeOffset.UtcNow));
@@ -622,7 +657,7 @@ public sealed class SqlService : ISqlService
                             else if (reader.RecordsAffected >= 0)
                             {
                                 totalRowsAffected += reader.RecordsAffected;
-                                messages.Add(new QueryMessage(
+                                AddMessage(new QueryMessage(
                                     Severity: "info",
                                     Text: $"({reader.RecordsAffected} row(s) affected)",
                                     Timestamp: DateTimeOffset.UtcNow));
@@ -633,7 +668,7 @@ public sealed class SqlService : ISqlService
                     catch (SqlException sqlEx) when (linkedCts.IsCancellationRequested || sqlEx.Number == 0 && sqlEx.Message.Contains("Operation cancelled by user", StringComparison.OrdinalIgnoreCase))
                     {
                         cancelled = true;
-                        messages.Add(new QueryMessage(
+                        AddMessage(new QueryMessage(
                             Severity: "warning",
                             Text: "Query was cancelled by user.",
                             Timestamp: DateTimeOffset.UtcNow));
@@ -643,7 +678,7 @@ public sealed class SqlService : ISqlService
                     {
                         foreach (SqlError err in sqlEx.Errors)
                         {
-                            messages.Add(new QueryMessage(
+                            AddMessage(new QueryMessage(
                                 Severity: "error",
                                 Text: $"Msg {err.Number}, Level {err.Class}, State {err.State}, Line {batch.StartLine + Math.Max(0, err.LineNumber - 1)}: {err.Message}",
                                 Number: err.Number,
@@ -656,6 +691,19 @@ public sealed class SqlService : ISqlService
                     finally
                     {
                         queryContext.CurrentCommand = null;
+
+                        // An error or cancel part way through a result set discards it
+                        if (startedResultSets > resultSets.Count)
+                        {
+                            startedResultSets = resultSets.Count;
+                            for (var i = 0; i < messages.Count; i++)
+                            {
+                                if (messages[i].AfterResultSets > startedResultSets)
+                                {
+                                    messages[i] = messages[i] with { AfterResultSets = startedResultSets };
+                                }
+                            }
+                        }
                     }
 
                     if (cancelled)
@@ -671,7 +719,8 @@ public sealed class SqlService : ISqlService
             }
 
             // Query @@TRANCOUNT for pinned sessions so the UI can prominently warn about open transactions
-            if (usePinned && activeConn.State == ConnectionState.Open && !cancelled)
+            if (usePinned && activeConn.State == ConnectionState.Open && !cancelled &&
+                OpenTransactionProbe.MayHaveOpenTransaction(activeConn))
             {
                 try
                 {
@@ -692,7 +741,7 @@ public sealed class SqlService : ISqlService
 
             if (!cancelled && messages.All(m => m.Severity != "error"))
             {
-                messages.Add(new QueryMessage(
+                AddMessage(new QueryMessage(
                     Severity: "info",
                     Text: $"Completion time: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz}",
                     Timestamp: DateTimeOffset.UtcNow));
@@ -701,14 +750,14 @@ public sealed class SqlService : ISqlService
         catch (OperationCanceledException)
         {
             cancelled = true;
-            messages.Add(new QueryMessage(
+            AddMessage(new QueryMessage(
                 Severity: "warning",
                 Text: "Query was cancelled by user.",
                 Timestamp: DateTimeOffset.UtcNow));
         }
         catch (Exception ex)
         {
-            messages.Add(new QueryMessage(
+            AddMessage(new QueryMessage(
                 Severity: "error",
                 Text: FormatExceptionMessage(ex),
                 Timestamp: DateTimeOffset.UtcNow));

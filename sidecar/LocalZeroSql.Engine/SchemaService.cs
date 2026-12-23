@@ -15,12 +15,14 @@ public interface ISchemaService
 
 public sealed class SchemaService : ISchemaService
 {
+    // For commands only. A different connect timeout would give metadata its own connection pool, and the first
+    // query would then have to sign in again.
     private const int MetadataTimeoutSeconds = 15;
 
     public async Task<List<DatabaseNode>> GetDatabasesAsync(string connectionString, CancellationToken ct = default)
     {
         var results = new List<DatabaseNode>();
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds);
+        var normalized = SqlService.NormalizeConnectionString(connectionString);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);
@@ -62,7 +64,7 @@ ORDER BY CASE WHEN name = DB_NAME() THEN 0 ELSE 1 END, name;";
         CancellationToken ct = default)
     {
         var results = new List<SchemaNode>();
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds, databaseOverride);
+        var normalized = SqlService.NormalizeConnectionString(connectionString, databaseOverride: databaseOverride);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);
@@ -107,7 +109,7 @@ ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name;";
         CancellationToken ct = default)
     {
         var results = new List<SchemaObjectNode>();
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds, databaseOverride);
+        var normalized = SqlService.NormalizeConnectionString(connectionString, databaseOverride: databaseOverride);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);
@@ -165,7 +167,7 @@ ORDER BY
         CancellationToken ct = default)
     {
         var results = new List<ColumnNode>();
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds, databaseOverride);
+        var normalized = SqlService.NormalizeConnectionString(connectionString, databaseOverride: databaseOverride);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);
@@ -233,7 +235,7 @@ ORDER BY c.column_id;";
         CancellationToken ct = default)
     {
         var results = new List<IndexNode>();
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds, databaseOverride);
+        var normalized = SqlService.NormalizeConnectionString(connectionString, databaseOverride: databaseOverride);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);
@@ -298,7 +300,7 @@ ORDER BY i.is_primary_key DESC, i.name, ic.is_included_column, ic.key_ordinal;";
         string? databaseOverride = null,
         CancellationToken ct = default)
     {
-        var normalized = SqlService.NormalizeConnectionString(connectionString, MetadataTimeoutSeconds, databaseOverride);
+        var normalized = SqlService.NormalizeConnectionString(connectionString, databaseOverride: databaseOverride);
 
         await using var conn = new SqlConnection(normalized);
         await conn.OpenAsync(ct);

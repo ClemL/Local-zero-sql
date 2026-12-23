@@ -130,6 +130,9 @@ npm run docs:images
 Runs `docs/capture` with Playwright against the built frontend, with the Tauri host replaced by made-up answers (`docs/capture/mockHost.ts`), so no database is needed. The GIFs need `ffmpeg` on the PATH (`winget install Gyan.FFmpeg`); set `CHROMIUM_PATH` to use a Chromium outside Playwright's store.
 
 ## Keyboard Shortcuts
+- `Alt+F`: File menu, then `O` Open, `S` Save, `A` Save As
+- `Alt+Q`: Query menu, then `D` Disconnect All Queries, `C` Change Connection, `X` Execute, `E` Cancel, `P` Estimated Plan
+- `Alt+T`: Tools menu, then `C` Clear Entra Token Cache, `O` Options
 - `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)
 - `Shift+F5` or `Ctrl+C` (while a query runs): Cancel active query
 - `Ctrl+L`: Show Estimated Execution Plan (`SET SHOWPLAN_XML ON`, without executing)
@@ -149,8 +152,9 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - **Editor Diagnostics & Snippets:** SQL Server error line numbers render as red squiggly markers in Monaco and are clickable in the Messages tab; live ticking timer tracks running queries; built-in offline DBA snippet palette covers active queries, blocking chains, table sizes, missing indexes, and fragmentation.
 - **Offline Schema-Aware Autocomplete:** Local Monaco T-SQL completions for schemas, tables, views, procedures, functions, and columns loaded by Object Explorer.
 - **Expanded Object Explorer:** Lazy tree for tables (with fast `sys.dm_db_partition_stats` approximate row counts & indexes), views, stored procedures, and functions, plus 1-click **SELECT TOP (1000) with explicit columns** and **Script DDL / Definition**.
-- **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, cell-range and row copy as comma-separated values, Copy TSV / Markdown / SQL `IN (...)`, per-column date and number display formats, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
+- **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, cell-range and row copy as comma-separated values, Copy TSV / Markdown / SQL `IN (...)`, per-column date and number display formats, optional stacked result sets and inline messages, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
 - **Execution Plans & Diagnostics:** `SET STATISTICS IO, TIME ON` toggle into Messages, plus Estimated Execution Plan viewer with statement cost/row/missing-index summaries and `.sqlplan` export.
+- **Distant Server Option:** Per connection: keeps a connection open, remembers Object Explorer names on this PC, and loads 1,000 rows by default.
 - **RAM-Only Session History:** In-memory query history drawer (never written to disk) with search and 1-click re-open.
 - **Missing-`WHERE` Write Safety Gate:** Detects `UPDATE` / `DELETE` statements lacking a top-level `WHERE` clause when Read-Only mode is off and requires explicit confirmation before execution.
 

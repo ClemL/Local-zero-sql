@@ -5,6 +5,8 @@ export interface SavedConnectionSummary {
   name: string;
   environment: EnvironmentKind;
   readOnly: boolean;
+  /** Far from this PC: keep a connection open, remember Object Explorer, load fewer rows. */
+  distant: boolean;
   dataSource: string;
   initialCatalog: string;
   authMode: string;
@@ -19,6 +21,8 @@ export interface SaveConnectionInput {
   name: string;
   environment: EnvironmentKind;
   readOnly: boolean;
+  /** Far from this PC: keep a connection open, remember Object Explorer, load fewer rows. */
+  distant: boolean;
   connectionString: string;
 }
 
@@ -71,6 +75,8 @@ export interface QueryMessage {
   lineNumber?: number | null;
   source?: string | null;
   timestamp?: string | null;
+  /** How many result sets had started when the server sent this. */
+  afterResultSets?: number | null;
 }
 
 export interface ExecuteQueryResult {
@@ -190,6 +196,11 @@ export interface CloseSessionResult {
   closed: boolean;
 }
 
+export interface DisconnectAllResult {
+  cancelledQueries: number;
+  closedSessions: number;
+}
+
 export interface ClearTokenCacheResult {
   signedOutAccounts: number;
   closedSessionIds: string[];
@@ -224,7 +235,7 @@ export interface QueryTab {
   openTransactionCount: number;
   includeStatistics: boolean;
   commandTimeoutSeconds: number;
-  maxRowsPerResultSet: number;
+  maxRowsPerResultSet: number | null; // null = default for the connection
   isRunning: boolean;
   runningStartedAt: number | null;
   activeQueryId: string | null;
