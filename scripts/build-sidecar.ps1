@@ -15,6 +15,12 @@ dotnet publish $Project `
   -p:IncludeNativeLibrariesForSelfExtract=true `
   -p:EnableCompressionInSingleFile=true
 
+# $ErrorActionPreference does not cover native commands, so check the exit code: otherwise a failed
+# publish carries on and can copy a stale executable.
+if ($LASTEXITCODE -ne 0) {
+  throw "dotnet publish failed with exit code $LASTEXITCODE."
+}
+
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item -Force (Join-Path $PublishDir "LocalZeroSql.Engine.exe") $TargetExe
 

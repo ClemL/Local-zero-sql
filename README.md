@@ -70,9 +70,15 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
 
 ## Prerequisites
 - **Node.js 22+** & `npm`
-- **Rust** toolchain (`rustc` / `cargo`)
+- **Rust** toolchain (`rustc` / `cargo`), plus the **Visual Studio C++ Build Tools** on Windows
 - **.NET 10 SDK**
 - **Windows 10/11** with WebView2 Runtime (for native Windows desktop builds & Windows Credential Manager)
+
+To install the Rust toolchain and C++ Build Tools on Windows (open a new terminal afterwards so `cargo` is on `PATH`):
+```powershell
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Rustlang.Rustup -e
+```
 
 ## Build, Run & Test
 
