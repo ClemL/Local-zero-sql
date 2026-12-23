@@ -64,6 +64,7 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
 ├── sidecar/LocalZeroSql.Engine.Tests/ # MSTest unit test suite
 ├── docs/                              # Getting started and Features pages; docs/capture retakes their pictures
 └── scripts/
+    ├── setup-windows.ps1              # Check for and install the Windows build tools
     ├── build-sidecar.ps1              # Publish win-x64 single-file sidecar on Windows
     └── build-sidecar.sh               # Cross-publish win-x64 / linux-x64 sidecar
 ```
@@ -74,10 +75,9 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
 - **.NET 10 SDK**
 - **Windows 10/11** with WebView2 Runtime (for native Windows desktop builds & Windows Credential Manager)
 
-To install the Rust toolchain and C++ Build Tools on Windows (open a new terminal afterwards so `cargo` is on `PATH`):
+On Windows, this checks for Node.js, the .NET 10 SDK, Rust and the C++ Build Tools, and installs whatever is missing with `winget`:
 ```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-winget install --id Rustlang.Rustup -e
+.\scripts\setup-windows.ps1             # add -CheckOnly to report without installing
 ```
 
 ## Build, Run & Test
