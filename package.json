@@ -11,6 +11,7 @@
     "build:sidecar:win": "bash scripts/build-sidecar.sh win-x64",
     "build:sidecar:linux": "bash scripts/build-sidecar.sh linux-x64",
     "docs:images": "playwright test -c playwright.docs.config.ts",
+    "test:ui": "playwright test -c playwright.ui.config.ts",
     "test:sidecar": "dotnet test sidecar/LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj"
   },
   "dependencies": {

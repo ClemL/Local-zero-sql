@@ -27,6 +27,7 @@ import {
   Maximize2,
   MessageSquareText,
   Search,
+  SlidersHorizontal,
   ShieldAlert,
   Sigma,
   Table2,
@@ -37,12 +38,21 @@ import {
   detectAndPrettyPrint,
   exportResultSetToDisk,
   exportSqlPlanToDisk,
+  formatCellsAsCsv,
   formatColumnAsSqlInList,
   formatRowsAsMarkdown,
   formatRowsAsTsvWithHeaders,
   prettyPrintXml,
   type CellValue,
 } from "../lib/export";
+import {
+  defaultFormatFor,
+  formatCell,
+  isDefaultFormat,
+  type ColumnFormat,
+} from "../lib/cellFormat";
+import { hasTextSelection } from "../lib/textSelection";
+import { ColumnFormatPopover } from "./ColumnFormatPopover";
 import type {
   EstimatedPlanResult,
   ExecuteQueryResult,
@@ -56,6 +66,27 @@ interface ResultsPaneProps {
   plan: EstimatedPlanResult | null;
   error: string | null;
   onJumpToLine: (lineNumber: number) => void;
+  /** Separates one tab's column formats from another's. */
+  formatScope: string;
+  columnFormats: Record<string, ColumnFormat>;
+  onColumnFormatChange: (key: string, format: ColumnFormat) => void;
+}
+
+/** A rectangle of cells, from where the drag started to where it is now (visible row and column indexes). */
+interface CellRange {
+  anchorRow: number;
+  anchorCol: number;
+  row: number;
+  col: number;
+}
+
+function rangeBounds(range: CellRange) {
+  return {
+    top: Math.min(range.anchorRow, range.row),
+    bottom: Math.max(range.anchorRow, range.row),
+    left: Math.min(range.anchorCol, range.col),
+    right: Math.max(range.anchorCol, range.col),
+  };
 }
 
 interface SelectedCellInfo {
@@ -83,6 +114,8 @@ const GUTTER_WIDTH = 56;
 const DEFAULT_COL_WIDTH = 165;
 const MIN_COL_WIDTH = 70;
 const MAX_COL_WIDTH = 720;
+const FORMAT_OPEN_DELAY_MS = 250;
+const FORMAT_CLOSE_DELAY_MS = 200;
 
 function estimateColumnWidth(name: string, typeName: string): number {
   const lower = typeName.toLowerCase();
@@ -177,7 +210,10 @@ interface VirtualGridProps {
   onVisibleRowsChange: (rows: CellValue[][]) => void;
   onSelectCell: (info: SelectedCellInfo) => void;
   onInspectCell: (info: SelectedCellInfo) => void;
-  selectedCellKey: string | null;
+  cellRange: CellRange | null;
+  onCellRangeChange: (range: CellRange) => void;
+  formats: (ColumnFormat | null)[];
+  onFormatChange: (colIndex: number, format: ColumnFormat) => void;
 }
 
 function VirtualResultGrid({
@@ -189,7 +225,10 @@ function VirtualResultGrid({
   onVisibleRowsChange,
   onSelectCell,
   onInspectCell,
-  selectedCellKey,
+  cellRange,
+  onCellRangeChange,
+  formats,
+  onFormatChange,
 }: VirtualGridProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [colWidths, setColWidths] = useState<number[]>(() =>
@@ -198,7 +237,37 @@ function VirtualResultGrid({
   const [resizingCol, setResizingCol] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  const [formatMenu, setFormatMenu] = useState<{
+    colIndex: number;
+    anchor: DOMRect;
+  } | null>(null);
+  const formatMenuTimer = useRef<number | undefined>(undefined);
+
+  const scheduleFormatMenu = (next: typeof formatMenu) => {
+    window.clearTimeout(formatMenuTimer.current);
+    formatMenuTimer.current = window.setTimeout(
+      () => setFormatMenu(next),
+      next ? FORMAT_OPEN_DELAY_MS : FORMAT_CLOSE_DELAY_MS
+    );
+  };
+  const closeFormatMenu = () => {
+    window.clearTimeout(formatMenuTimer.current);
+    setFormatMenu(null);
+  };
+  useEffect(() => () => window.clearTimeout(formatMenuTimer.current), []);
+
+  // Dragging over cells extends the range until the button is released, wherever that happens
+  const isDraggingCells = useRef(false);
   useEffect(() => {
+    const stop = () => {
+      isDraggingCells.current = false;
+    };
+    window.addEventListener("mouseup", stop);
+    return () => window.removeEventListener("mouseup", stop);
+  }, []);
+
+  useEffect(() => {
+    closeFormatMenu();
     setSorting([]);
     setColWidths(
       resultSet.columns.map((c) => estimateColumnWidth(c.name, c.dataTypeName))
@@ -231,21 +300,6 @@ function VirtualResultGrid({
               </span>
             </div>
           ),
-          cell: (info) => {
-            const val = info.getValue();
-            if (val === null || val === undefined) {
-              return (
-                <span className="italic text-ink-500 text-[11px] select-none">
-                  NULL
-                </span>
-              );
-            }
-            return (
-              <span className="truncate block font-mono text-[12px] text-ink-100">
-                {String(val)}
-              </span>
-            );
-          },
           sortingFn: (rowA, rowB, columnId) => {
             const a = rowA.getValue<CellValue>(columnId);
             const b = rowB.getValue<CellValue>(columnId);
@@ -292,6 +346,7 @@ function VirtualResultGrid({
   const startColumnResize = (colIdx: number, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    closeFormatMenu();
     const startX = e.clientX;
     const startW = colWidths[colIdx] ?? DEFAULT_COL_WIDTH;
     setResizingCol(colIdx);
@@ -328,7 +383,7 @@ function VirtualResultGrid({
     for (let i = 0; i < sampleLimit; i++) {
       const val = rows[i].original[colIdx];
       if (val !== null && val !== undefined) {
-        maxChars = Math.max(maxChars, String(val).length);
+        maxChars = Math.max(maxChars, formatCell(val, formats[colIdx]).length);
       }
     }
     const fitted = Math.max(
@@ -350,10 +405,13 @@ function VirtualResultGrid({
   });
 
   const virtualRows = rowVirtualizer.getVirtualItems();
+  const selection = cellRange ? rangeBounds(cellRange) : null;
+  const openFormat = formatMenu ? formats[formatMenu.colIndex] : null;
 
   return (
     <div
       ref={scrollRef}
+      onScroll={closeFormatMenu}
       className="flex-1 min-h-0 overflow-auto bg-surface-950 relative"
     >
       <div style={{ width: `${totalWidth}px`, minWidth: "100%" }}>
@@ -371,10 +429,20 @@ function VirtualResultGrid({
           {table.getHeaderGroups().map((hg) =>
             hg.headers.map((header, idx) => {
               const sorted = header.column.getIsSorted();
+              const format = formats[idx];
               return (
                 <div
                   key={header.id}
                   style={{ width: `${colWidths[idx] ?? DEFAULT_COL_WIDTH}px` }}
+                  onMouseEnter={(e) => {
+                    if (format && resizingCol === null) {
+                      scheduleFormatMenu({
+                        colIndex: idx,
+                        anchor: e.currentTarget.getBoundingClientRect(),
+                      });
+                    }
+                  }}
+                  onMouseLeave={() => scheduleFormatMenu(null)}
                   className="relative shrink-0 border-r border-border-subtle flex items-stretch"
                 >
                   <button
@@ -385,6 +453,12 @@ function VirtualResultGrid({
                     {flexRender(
                       header.column.columnDef.header,
                       header.getContext()
+                    )}
+                    {format && !isDefaultFormat(format) && (
+                      <SlidersHorizontal
+                        aria-label="Display format applied"
+                        className="w-3 h-3 text-sky-400 shrink-0 ml-auto"
+                      />
                     )}
                     {sorted === "asc" ? (
                       <ArrowUp className="w-3 h-3 text-sky-400 shrink-0" />
@@ -456,8 +530,15 @@ function VirtualResultGrid({
                     {vRow.index + 1}
                   </button>
                   {row.getVisibleCells().map((cell, colIdx) => {
-                    const cellKey = `${vRow.index}:${colIdx}`;
-                    const isSelected = selectedCellKey === cellKey;
+                    const isSelected =
+                      selection !== null &&
+                      vRow.index >= selection.top &&
+                      vRow.index <= selection.bottom &&
+                      colIdx >= selection.left &&
+                      colIdx <= selection.right;
+                    const format = formats[colIdx];
+                    const isFormattedNumber =
+                      format?.kind === "number" && !isDefaultFormat(format);
                     const colMeta = resultSet.columns[colIdx];
                     const cellInfo: SelectedCellInfo = {
                       colIndex: colIdx,
@@ -473,17 +554,45 @@ function VirtualResultGrid({
                         style={{
                           width: `${colWidths[colIdx] ?? DEFAULT_COL_WIDTH}px`,
                         }}
-                        onClick={() => onSelectCell(cellInfo)}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          const here = { row: vRow.index, col: colIdx };
+                          if (e.shiftKey && cellRange) {
+                            onCellRangeChange({ ...cellRange, ...here });
+                          } else {
+                            onCellRangeChange({
+                              ...here,
+                              anchorRow: vRow.index,
+                              anchorCol: colIdx,
+                            });
+                            onSelectCell(cellInfo);
+                          }
+                          isDraggingCells.current = true;
+                        }}
+                        onMouseEnter={() => {
+                          if (isDraggingCells.current && cellRange) {
+                            onCellRangeChange({
+                              ...cellRange,
+                              row: vRow.index,
+                              col: colIdx,
+                            });
+                          }
+                        }}
                         onDoubleClick={() => onInspectCell(cellInfo)}
-                        className={`shrink-0 h-full px-2.5 flex items-center border-r border-border-subtle/60 overflow-hidden cursor-default ${
+                        className={`shrink-0 h-full px-2.5 flex items-center border-r border-border-subtle/60 overflow-hidden cursor-default select-none ${
+                          isFormattedNumber ? "justify-end " : ""
+                        }${
                           isSelected
                             ? "ring-1 ring-inset ring-sky-400 bg-sky-500/15"
                             : ""
                         }`}
                       >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
+                        {cellInfo.value === null || cellInfo.value === undefined ? (
+                          <span className="italic text-ink-500 text-[11px]">NULL</span>
+                        ) : (
+                          <span className="truncate block font-mono text-[12px] text-ink-100">
+                            {formatCell(cellInfo.value, format)}
+                          </span>
                         )}
                       </div>
                     );
@@ -494,6 +603,18 @@ function VirtualResultGrid({
           </div>
         )}
       </div>
+
+      {formatMenu && openFormat && (
+        <ColumnFormatPopover
+          columnName={resultSet.columns[formatMenu.colIndex].name}
+          dataTypeName={resultSet.columns[formatMenu.colIndex].dataTypeName}
+          anchor={formatMenu.anchor}
+          format={openFormat}
+          onChange={(next) => onFormatChange(formatMenu.colIndex, next)}
+          onMouseEnter={() => window.clearTimeout(formatMenuTimer.current)}
+          onMouseLeave={() => scheduleFormatMenu(null)}
+        />
+      )}
     </div>
   );
 }
@@ -505,6 +626,9 @@ export function ResultsPane({
   plan,
   error,
   onJumpToLine,
+  formatScope,
+  columnFormats,
+  onColumnFormatChange,
 }: ResultsPaneProps) {
   const [activeView, setActiveView] = useState<string>("messages");
   const [gridFilter, setGridFilter] = useState("");
@@ -515,6 +639,8 @@ export function ResultsPane({
   );
   const [visibleRows, setVisibleRows] = useState<CellValue[][]>([]);
   const lastClickedRowRef = useRef<number | null>(null);
+  // Selecting rows clears the range and selecting cells replaces the rows as what gets copied
+  const [cellRange, setCellRange] = useState<CellRange | null>(null);
 
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -542,6 +668,7 @@ export function ResultsPane({
     setSelectedCell(null);
     setInspectedCell(null);
     setSelectedRowIndices(new Set());
+    setCellRange(null);
     lastClickedRowRef.current = null;
     setGridFilter("");
 
@@ -567,6 +694,28 @@ export function ResultsPane({
     const idx = Number(activeView.slice(3));
     return result.resultSets[idx] ?? null;
   }, [result, activeView]);
+
+  // Row and column positions mean something else once the grid shows another result set or other rows
+  useEffect(() => setCellRange(null), [activeView, gridFilter]);
+
+  // Keyed by name and type, so a format survives re-running the query; the counter separates duplicate names
+  const formatKeys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return (activeResultSet?.columns ?? []).map((col) => {
+      const base = `${formatScope}|${activeView}|${col.name}|${col.dataTypeName}`;
+      const nth = seen.get(base) ?? 0;
+      seen.set(base, nth + 1);
+      return `${base}|${nth}`;
+    });
+  }, [activeResultSet, activeView, formatScope]);
+
+  const formats = useMemo(
+    () =>
+      (activeResultSet?.columns ?? []).map(
+        (col, i) => columnFormats[formatKeys[i]] ?? defaultFormatFor(col.dataTypeName)
+      ),
+    [activeResultSet, columnFormats, formatKeys]
+  );
 
   const errorCount = useMemo(() => {
     const msgErrors =
@@ -607,6 +756,32 @@ export function ResultsPane({
     showToast(`Copied ${rows.length.toLocaleString()} row(s) with headers (TSV)`);
   }, [activeResultSet, getTargetRows, showToast]);
 
+  const handleCopyCsv = useCallback(
+    async (withHeaders: boolean) => {
+      if (!activeResultSet) return;
+      let names = activeResultSet.columns.map((c) => c.name);
+      let rows = getTargetRows();
+      if (cellRange) {
+        const { top, bottom, left, right } = rangeBounds(cellRange);
+        names = names.slice(left, right + 1);
+        rows = visibleRows.slice(top, bottom + 1).map((row) => row.slice(left, right + 1));
+      }
+      try {
+        await navigator.clipboard.writeText(
+          formatCellsAsCsv(rows, withHeaders ? names : undefined)
+        );
+        showToast(
+          `Copied ${rows.length.toLocaleString()} row(s) × ${names.length} column(s)${
+            withHeaders ? " with headers" : ""
+          }`
+        );
+      } catch (err) {
+        showToast(`Copy failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeResultSet, cellRange, visibleRows, getTargetRows, showToast]
+  );
+
   const handleCopyMarkdown = useCallback(async () => {
     if (!activeResultSet) return;
     const rows = getTargetRows();
@@ -628,6 +803,7 @@ export function ResultsPane({
 
   const handleRowGutterClick = useCallback(
     (rowIndex: number, e: React.MouseEvent) => {
+      setCellRange(null);
       setSelectedRowIndices((prev) => {
         const next = new Set(prev);
         if (e.shiftKey && lastClickedRowRef.current !== null) {
@@ -656,6 +832,7 @@ export function ResultsPane({
   );
 
   const handleToggleSelectAll = useCallback((visibleCount: number) => {
+    setCellRange(null);
     setSelectedRowIndices((prev) => {
       if (prev.size === visibleCount && visibleCount > 0) {
         return new Set();
@@ -721,12 +898,13 @@ export function ResultsPane({
     <section
       tabIndex={-1}
       onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
-          if (activeResultSet) {
-            e.preventDefault();
-            void handleCopyTsvWithHeaders();
-          }
-        }
+        if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "c") return;
+        // Leave the keys alone for selected text, for example in the filter box or the cell inspector
+        if (!activeResultSet || isRunning || inspectedCell || hasTextSelection()) return;
+        const hasSelection = cellRange !== null || selectedRowIndices.size > 0;
+        if (!e.shiftKey && !hasSelection) return;
+        e.preventDefault();
+        void handleCopyCsv(e.shiftKey);
       }}
       className="h-full flex flex-col bg-surface-950 border-t border-border-subtle overflow-hidden focus:outline-none"
     >
@@ -822,7 +1000,7 @@ export function ResultsPane({
               <button
                 type="button"
                 onClick={() => void handleCopyTsvWithHeaders()}
-                title="Copy selected/visible rows with headers as TSV (Ctrl+Shift+C)"
+                title="Copy selected/visible rows with headers as TSV"
                 className="h-6 px-2 inline-flex items-center gap-1 rounded bg-surface-850 hover:bg-surface-750 border border-border-subtle text-[11px] text-ink-200 transition-colors"
               >
                 <Copy className="w-3 h-3 text-sky-400" />
@@ -926,7 +1104,7 @@ export function ResultsPane({
             {formatLiveDuration(liveElapsedMs)}
           </span>
           <span className="text-[11px] text-ink-500">
-            Press Shift+F5 or click Cancel to interrupt
+            Press Ctrl+C or Shift+F5, or click Cancel, to interrupt
           </span>
         </div>
       ) : activeResultSet ? (
@@ -940,10 +1118,11 @@ export function ResultsPane({
             onVisibleRowsChange={setVisibleRows}
             onSelectCell={setSelectedCell}
             onInspectCell={setInspectedCell}
-            selectedCellKey={
-              selectedCell
-                ? `${selectedCell.rowNum - 1}:${selectedCell.colIndex}`
-                : null
+            cellRange={cellRange}
+            onCellRangeChange={setCellRange}
+            formats={formats}
+            onFormatChange={(colIndex, format) =>
+              onColumnFormatChange(formatKeys[colIndex], format)
             }
           />
 

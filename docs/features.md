@@ -41,7 +41,7 @@ sequenceDiagram
     Host-->>UI: result sets, messages, timings
 ```
 
-The sidecar handles several requests at once, so **Shift+F5** reaches a running query and cancels it on the
+The sidecar handles several requests at once, so **Shift+F5** or **Ctrl+C** reaches a running query and cancels it on the
 server.
 
 ## Connections and environments
@@ -53,6 +53,10 @@ server.
   default credential chain, service principal), Windows integrated security or SQL authentication.
 - **Test** connects and reports the server version and the time it took.
 - Connection strings are stored encrypted in Windows Credential Manager.
+- The **key** button clears the Entra ID token cache after your groups or roles change. It signs the accounts
+  out of the app and closes pooled connections and pinned Entra sessions, which rolls back their open
+  transactions. **Active Directory Default** may take its token from another tool, such as the Azure CLI;
+  sign in again there too. A new group can take a few minutes to reach new tokens.
 
 <img src="images/connection.png" alt="The New SQL Connection dialog" width="620">
 
@@ -74,7 +78,12 @@ server.
 - Virtualized, so 50,000 rows and more scroll smoothly.
 - Sort, filter, drag to resize, double-click to fit a column.
 - Select cells or rows for **Count**, **Non-Null**, **Distinct**, **Sum**, **Avg**, **Min** and **Max**.
-- Copy as TSV with headers (**Ctrl+Shift+C**), Markdown, or a SQL `IN (...)` list.
+- Drag over cells, or click one and **Shift+click** another, to select a block. **Ctrl+C** copies its values
+  separated by commas; **Ctrl+Shift+C** puts the column names on the first line. Selected rows copy the same way.
+- Copy as TSV with headers, Markdown, or a SQL `IN (...)` list.
+- Hover over a date/time column header to turn the date, time, seconds and milliseconds on or off.
+- Hover over a numeric column header for fixed decimals, US currency, scientific notation, rounding to an
+  integer and thousands commas. Formats change the display only: copying and exporting use the original values.
 - JSON and XML cells open pretty-printed; `datetime2(7)` keeps all seven digits.
 - Export the loaded rows to CSV or JSON, or stream a large query straight from the sidecar to a file without
   holding it in memory (the download button in the toolbar).
@@ -139,7 +148,7 @@ one-click reopen. It lives in memory only and is never written to disk.
 | Key | Action |
 | --- | --- |
 | **F5** or **Ctrl+Enter** | Run the selection, or the whole tab |
-| **Shift+F5** | Cancel the running query |
+| **Shift+F5**, or **Ctrl+C** while a query runs | Cancel the running query |
 | **Ctrl+L** | Estimated plan |
 | **Ctrl+Shift+P** | DBA snippets |
 | **Ctrl+R** | Show or hide results |
@@ -147,7 +156,8 @@ one-click reopen. It lives in memory only and is never written to disk.
 | **Ctrl+N** / **Ctrl+W** | New / close a tab |
 | **Ctrl+K, Ctrl+C** / **Ctrl+K, Ctrl+U** | Comment / uncomment |
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom the editor |
-| **Ctrl+Shift+C** (in the grid) | Copy rows with headers as TSV |
+| **Ctrl+C** (in the grid) | Copy the selected cells or rows, separated by commas |
+| **Ctrl+Shift+C** (in the grid) | The same, with the column names first |
 
 ## Themes
 

@@ -7,6 +7,7 @@ import {
   FolderOpen,
   GitBranch,
   History,
+  KeyRound,
   Lock,
   Moon,
   PanelLeft,
@@ -50,6 +51,7 @@ interface ConnectionBarProps {
   onSelectDatabase: (dbName: string) => void;
   onNewConnection: () => void;
   onEditConnection: (id: string) => void;
+  onClearTokenCache: () => void;
   onOpenSqlFile: () => void;
   onSaveSqlFile: () => void;
   onOpenSnippets: () => void;
@@ -109,6 +111,7 @@ export function ConnectionBar({
   onSelectDatabase,
   onNewConnection,
   onEditConnection,
+  onClearTokenCache,
   onOpenSqlFile,
   onSaveSqlFile,
   onOpenSnippets,
@@ -228,6 +231,16 @@ export function ConnectionBar({
                 <Settings2 className="w-3.5 h-3.5" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={onClearTokenCache}
+              aria-label="Clear Entra token cache"
+              title="Clear Entra token cache: sign in again so changed groups and roles apply"
+              className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-850 hover:bg-surface-750 border border-border-strong text-ink-300 hover:text-ink-100 transition-colors shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {/* Script Files, Snippets & History */}

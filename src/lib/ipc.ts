@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   CancelQueryResult,
+  ClearTokenCacheResult,
   CloseSessionResult,
   ColumnNode,
   DangerousWriteCheckResult,
@@ -104,6 +105,11 @@ export async function cancelQuery(queryId: string): Promise<CancelQueryResult> {
 export async function closeSession(sessionId: string): Promise<CloseSessionResult> {
   assertTauri();
   return invoke<CloseSessionResult>("close_session", { sessionId });
+}
+
+export async function clearTokenCache(): Promise<ClearTokenCacheResult> {
+  assertTauri();
+  return invoke<ClearTokenCacheResult>("clear_token_cache");
 }
 
 export async function exportQueryToFile(params: {

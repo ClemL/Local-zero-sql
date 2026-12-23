@@ -151,6 +151,7 @@ export async function installMockHost(page: Page, options: { theme?: "dark" | "l
       test_connection: () => ({ success: true, serverVersion: "17.00.1000", database: "ClaimsDW", dataSource: "sql-dev.example.com", authMode: "ActiveDirectoryInteractive", elapsedMs: 412 }),
       execute_query: (a) => execute(a.input as never),
       cancel_query: (a) => ({ queryId: a.queryId, found: true, cancelled: true }),
+      clear_token_cache: () => ({ signedOutAccounts: 1, closedSessionIds: [], warning: null }),
       close_session: (a) => ({ sessionId: a.sessionId, closed: true }),
       check_query_safety: (a) => {
         const sql = String(a.sql);

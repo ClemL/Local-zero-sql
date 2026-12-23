@@ -190,6 +190,12 @@ export interface CloseSessionResult {
   closed: boolean;
 }
 
+export interface ClearTokenCacheResult {
+  signedOutAccounts: number;
+  closedSessionIds: string[];
+  warning?: string | null;
+}
+
 export interface ExportQueryResult {
   queryId: string;
   success: boolean;
