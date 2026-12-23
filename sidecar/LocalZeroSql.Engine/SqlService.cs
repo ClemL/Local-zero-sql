@@ -20,6 +20,7 @@ public interface ISqlService
     Task<EstimatedPlanResult> GetEstimatedPlanAsync(EstimatedPlanParams request, CancellationToken ct = default);
     Task<CloseSessionResult> CloseSessionAsync(string sessionId);
     Task CloseAllSessionsAsync();
+    Task<ClearTokenCacheResult> ClearTokenCacheAsync();
     CancelQueryResult CancelQuery(string queryId);
     IReadOnlyList<SqlBatch> SplitBatches(string sql);
 }
@@ -358,6 +359,37 @@ public sealed class SqlService : ISqlService
             await CloseSessionAsync(id);
         }
     }
+
+    /// <summary>
+    /// Forgets Entra ID tokens and every connection opened with one: a connection keeps the permissions of the
+    /// token it signed in with, whether it is pooled or pinned to a tab.
+    /// </summary>
+    public async Task<ClearTokenCacheResult> ClearTokenCacheAsync()
+    {
+        if (!_activeQueries.IsEmpty)
+        {
+            throw new InvalidOperationException("A query is still running. Cancel it or let it finish, then clear the token cache.");
+        }
+
+        var closed = new List<string>();
+        foreach (var (id, session) in _pinnedSessions)
+        {
+            if (UsesEntraAuthentication(session.NormalizedConnectionString) && (await CloseSessionAsync(id)).Closed)
+            {
+                closed.Add(id);
+            }
+        }
+
+        // Tokens before pools: a connection opened in between must not put the old token into a new pool.
+        var (signedOut, warning) = await EntraTokenCache.ClearAsync();
+        SqlConnection.ClearAllPools();
+
+        return new ClearTokenCacheResult(signedOut, closed, warning);
+    }
+
+    public static bool UsesEntraAuthentication(string connectionString) =>
+        new SqlConnectionStringBuilder(connectionString).Authentication
+            is not (SqlAuthenticationMethod.NotSpecified or SqlAuthenticationMethod.SqlPassword);
 
     public async Task<ExecuteQueryResult> ExecuteQueryAsync(ExecuteQueryParams request, CancellationToken ct = default)
     {

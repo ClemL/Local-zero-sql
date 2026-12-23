@@ -128,6 +128,11 @@ public sealed record CloseSessionResult(
     string SessionId,
     bool Closed);
 
+public sealed record ClearTokenCacheResult(
+    int SignedOutAccounts,
+    IReadOnlyList<string> ClosedSessionIds,
+    string? Warning = null);
+
 public sealed record ExportQueryParams(
     string QueryId,
     string ConnectionString,

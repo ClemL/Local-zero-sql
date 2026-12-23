@@ -68,6 +68,20 @@ export function formatRowsAsTsvWithHeaders(
 }
 
 /**
+ * Format cells as comma-separated lines for the clipboard. Values containing a comma, quote or line break
+ * are quoted so columns stay aligned; a single value is copied exactly as it is.
+ */
+export function formatCellsAsCsv(rows: CellValue[][], headers?: string[]): string {
+  const text = (v: CellValue | undefined) => (v === null || v === undefined ? "NULL" : String(v));
+  if (!headers && rows.length === 1 && rows[0].length === 1) {
+    return text(rows[0][0]);
+  }
+  const lines: string[][] = rows.map((row) => row.map(text));
+  if (headers) lines.unshift(headers);
+  return lines.map((line) => line.map(escapeCsvCell).join(",")).join("\r\n");
+}
+
+/**
  * Format rows as a GitHub-Flavored Markdown table.
  */
 export function formatRowsAsMarkdown(

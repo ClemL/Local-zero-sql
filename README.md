@@ -91,6 +91,12 @@ dotnet test sidecar/LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+The results grid and Ctrl+C tests run the built frontend in a browser with a mock host, so they need no database (`npx playwright install chromium` once, or set `CHROMIUM_PATH`):
+```bash
+npm run build
+npm run test:ui
+```
+
 ### 2. Publish the .NET 10 Sidecar
 On Windows (PowerShell):
 ```powershell
@@ -125,7 +131,7 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 
 ## Keyboard Shortcuts
 - `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)
-- `Shift+F5`: Cancel active query
+- `Shift+F5` or `Ctrl+C` (while a query runs): Cancel active query
 - `Ctrl+L`: Show Estimated Execution Plan (`SET SHOWPLAN_XML ON`, without executing)
 - `Ctrl+Shift+P`: Open built-in DBA Diagnostic Snippet Palette
 - `Ctrl+R`: Toggle Results pane visibility
@@ -133,15 +139,17 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - `Ctrl+N` / `Ctrl+W`: New / close query tab
 - `Ctrl+K, Ctrl+C` / `Ctrl+K, Ctrl+U`: Comment / uncomment selected lines
 - `Ctrl+` / `Ctrl-` / `Ctrl+0`: Zoom editor font size in / out / reset
-- `Ctrl+Shift+C` (in results grid): Copy selected/visible rows with headers (TSV)
+- `Ctrl+C` (in results grid): Copy the selected cells or rows as comma-separated values
+- `Ctrl+Shift+C` (in results grid): The same, with the column names as the first line
 
 ## Productivity & Safety Features
 - **Dark & Light Themes:** Instant toggle between Dark Mode (default) and Light Mode across both the UI shell and Monaco Editor, persisted locally.
 - **Database Switcher & Pinned Sessions:** Switch `Initial Catalog` per tab from `sys.databases`, or pin a dedicated `SqlConnection` per tab for `#temp` tables and explicit `BEGIN TRAN` / `ROLLBACK` / `COMMIT` with a live `OPEN TRAN (@@TRANCOUNT)` warning badge.
+- **Clear Entra Token Cache:** The key button signs Entra ID accounts out of the app and drops pooled and pinned Entra connections, so the next connection uses your current groups and roles.
 - **Editor Diagnostics & Snippets:** SQL Server error line numbers render as red squiggly markers in Monaco and are clickable in the Messages tab; live ticking timer tracks running queries; built-in offline DBA snippet palette covers active queries, blocking chains, table sizes, missing indexes, and fragmentation.
 - **Offline Schema-Aware Autocomplete:** Local Monaco T-SQL completions for schemas, tables, views, procedures, functions, and columns loaded by Object Explorer.
 - **Expanded Object Explorer:** Lazy tree for tables (with fast `sys.dm_db_partition_stats` approximate row counts & indexes), views, stored procedures, and functions, plus 1-click **SELECT TOP (1000) with explicit columns** and **Script DDL / Definition**.
-- **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, Copy TSV / Markdown / SQL `IN (...)`, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
+- **Data Grid & Large-Dataset Export:** Draggable column width resizing with double-click auto-fit, instant selection/column aggregates (`Count`, `Non-Null`, `Distinct`, `Sum`, `Avg`, `Min`, `Max`), row selection, cell-range and row copy as comma-separated values, Copy TSV / Markdown / SQL `IN (...)`, per-column date and number display formats, JSON/XML cell pretty-printer, full `datetime2(7)` precision, and O(1)-RAM **Direct Sidecar Streaming Export** to CSV/JSON.
 - **Execution Plans & Diagnostics:** `SET STATISTICS IO, TIME ON` toggle into Messages, plus Estimated Execution Plan viewer with statement cost/row/missing-index summaries and `.sqlplan` export.
 - **RAM-Only Session History:** In-memory query history drawer (never written to disk) with search and 1-click re-open.
 - **Missing-`WHERE` Write Safety Gate:** Detects `UPDATE` / `DELETE` statements lacking a top-level `WHERE` clause when Read-Only mode is off and requires explicit confirmation before execution.

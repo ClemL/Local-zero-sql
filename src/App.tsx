@@ -14,6 +14,7 @@ import {
 } from "./lib/export";
 import {
   cancelQuery,
+  clearTokenCache,
   closeSession,
   deleteConnection,
   executeQuery,
@@ -24,6 +25,8 @@ import {
   isTauriRuntime,
   listConnections,
 } from "./lib/ipc";
+import { hasTextSelection } from "./lib/textSelection";
+import type { ColumnFormat } from "./lib/cellFormat";
 import type {
   DatabaseNode,
   QueryHistoryEntry,
@@ -124,6 +127,8 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(276);
   const [resultsOpen, setResultsOpen] = useState(true);
+  // Kept here so a column's format survives re-running the query and hiding the results pane
+  const [columnFormats, setColumnFormats] = useState<Record<string, ColumnFormat>>({});
   const [editorHeightPct, setEditorHeightPct] = useState(54);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -138,6 +143,7 @@ export function App() {
   const [hostNotice, setHostNotice] = useState<string | null>(null);
 
   const editorRef = useRef<QueryEditorHandle | null>(null);
+  const lastRunSqlRef = useRef<string | null>(null);
   const mainSplitRef = useRef<HTMLDivElement | null>(null);
 
   // Apply Dark / Light root class & persist preference locally (non-secret UI setting)
@@ -311,6 +317,32 @@ export function App() {
     }
   };
 
+  const handleClearTokenCache = async () => {
+    if (
+      tabs.some((t) => t.usePinnedSession) &&
+      !window.confirm(
+        "Pinned sessions signed in with Entra ID will close: their #temp tables are lost and open transactions ROLL BACK. Continue?"
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await clearTokenCache();
+      const closed = new Set(res.closedSessionIds);
+      setTabs((prev) =>
+        prev.map((t) => (closed.has(t.id) ? { ...t, openTransactionCount: 0 } : t))
+      );
+      // Reloads the database list, which signs in again and picks up newly granted databases
+      setDatabasesByConn({});
+      setHostNotice(
+        res.warning ??
+          "Entra token cache cleared. The next connection signs in again with your current permissions."
+      );
+    } catch (err) {
+      setHostNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSavedConnection = (saved: SavedConnectionSummary) => {
     setConnections((prev) => {
       const exists = prev.some((c) => c.id === saved.id);
@@ -455,6 +487,7 @@ export function App() {
       const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
       const dbOverride = tab.databaseOverride ?? null;
 
+      lastRunSqlRef.current = sqlToRun;
       setResultsOpen(true);
       updateTab(tab.id, (t) => ({
         ...t,
@@ -595,6 +628,7 @@ export function App() {
         const conn = connectionsById[tab.connectionId];
         const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
 
+        lastRunSqlRef.current = sqlToRun;
         setResultsOpen(true);
         updateTab(tab.id, (t) => ({
           ...t,
@@ -712,6 +746,24 @@ export function App() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
 
+      // Ctrl+C cancels a running query, unless there is other text selected to copy or the editor already
+      // used the key (Ctrl+K, Ctrl+C comments lines). Running a selection leaves it selected, so the
+      // statement that is running does not count as text to copy.
+      if (key === "c" && !e.shiftKey && !e.defaultPrevented) {
+        const runningSqlSelected =
+          !!document.activeElement?.closest(".monaco-editor") &&
+          editorRef.current?.getExecutionSql() === lastRunSqlRef.current;
+        if (
+          activeTab.isRunning &&
+          activeTab.activeQueryId &&
+          (runningSqlSelected || !hasTextSelection())
+        ) {
+          e.preventDefault();
+          void handleCancel();
+        }
+        return;
+      }
+
       if (e.shiftKey && key === "p") {
         e.preventDefault();
         setSnippetsOpen((o) => !o);
@@ -747,7 +799,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activeTabId,
+    activeTab.isRunning,
+    activeTab.activeQueryId,
     handleAddTab,
+    handleCancel,
     handleCloseTab,
     handleOpenSqlFile,
     handleSaveSqlFile,
@@ -824,6 +879,7 @@ export function App() {
           setEditingConnId(id);
           setModalOpen(true);
         }}
+        onClearTokenCache={() => void handleClearTokenCache()}
         onOpenSqlFile={() => void handleOpenSqlFile()}
         onSaveSqlFile={() => void handleSaveSqlFile()}
         onOpenSnippets={() => setSnippetsOpen(true)}
@@ -940,6 +996,11 @@ export function App() {
                   result={activeTab.lastResult}
                   plan={activeTab.lastPlan}
                   error={activeTab.lastError}
+                  formatScope={activeTab.id}
+                  columnFormats={columnFormats}
+                  onColumnFormatChange={(key, format) =>
+                    setColumnFormats((prev) => ({ ...prev, [key]: format }))
+                  }
                   onJumpToLine={(ln) => editorRef.current?.revealLine(ln)}
                 />
               </div>
