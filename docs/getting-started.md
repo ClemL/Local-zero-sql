@@ -17,8 +17,13 @@ your PC and your database: there is no backend, no telemetry and no cloud sync.
 - **A way to sign in:** Microsoft Entra ID (interactive, default credential chain, service principal,
   managed identity and more), Windows integrated security, or a SQL login.
 
-To build it yourself you also need Node.js 22, Rust and the .NET 10 SDK; see the README's
-[Build, Run & Test](../README.md#build-run--test).
+To build and run from source on a vanilla Windows PC, run the bootstrap script (it installs missing tools with `winget`, builds the `.NET 10` sidecar, installs npm dependencies, and launches the app):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Run
+```
+
+See the README's [Prerequisites & Quick Setup](../README.md#prerequisites--quick-setup-vanilla-windows-1011-pc) and [Build, Run & Test](../README.md#build-run--test) for manual steps, `.msi`/`.exe` installer builds, and troubleshooting.
 
 ## How a query travels
 

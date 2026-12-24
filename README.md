@@ -69,26 +69,42 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
     └── build-sidecar.sh               # Cross-publish win-x64 / linux-x64 sidecar
 ```
 
-## Prerequisites
+## Prerequisites & Quick Setup (Vanilla Windows 10/11 PC)
+- **Git**
 - **Node.js 22+** & `npm`
-- **Rust** toolchain (`rustc` / `cargo`), plus the **Visual Studio C++ Build Tools** on Windows
+- **Rust** toolchain (`rustc` / `cargo`), plus the **Visual Studio 2022 C++ Build Tools** (`Desktop development with C++`) on Windows
 - **.NET 10 SDK**
-- **Windows 10/11** with WebView2 Runtime (for native Windows desktop builds & Windows Credential Manager)
+- **Windows 10/11** with WebView2 Runtime (pre-installed on Windows 11)
 
-On Windows, this checks for Node.js, the .NET 10 SDK, Rust and the C++ Build Tools, and installs whatever is missing with `winget`:
+On a fresh Windows PC, clone the repository and run `scripts\setup-windows.ps1`. It checks/installs any missing tools via `winget`, builds the `.NET 10` `win-x64` sidecar into `src-tauri\binaries\`, and runs `npm install`:
 ```powershell
-.\scripts\setup-windows.ps1             # add -CheckOnly to report without installing
+git clone https://github.com/ClemL/Local-zero-sql.git
+cd Local-zero-sql
+
+# Full one-command setup (tools + sidecar + npm install):
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
+
+# Or set up and launch immediately in desktop dev mode:
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Run
+
+# Or set up and build standalone Windows .msi / .exe installers:
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -BuildInstaller
+
+# Useful flags:
+#   -CheckOnly     Report missing tools without installing or building
+#   -InstallOnly   Install missing build tools only (skip sidecar & npm install)
 ```
+> If `winget` installs tools for the first time and any tool is not yet visible on `PATH`, close and reopen PowerShell and re-run `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Run`.
 
 ## Build, Run & Test
 
 ### 1. Run Unit Tests
-```bash
-# .NET 10 sidecar MSTest suite (connection parsing, GO splitter, ReadOnlyGuard, JSON-RPC router)
-dotnet test sidecar/LocalZeroSql.Engine.Tests/LocalZeroSql.Engine.Tests.csproj
+```powershell
+# .NET 10 sidecar MSTest suite (connection parsing, GO splitter, ReadOnlyGuard, JSON-RPC router, token cache)
+dotnet test .\sidecar\LocalZeroSql.slnx
 
-# Rust host unit tests
-cargo test --manifest-path src-tauri/Cargo.toml
+# Rust host unit & sidecar integration tests
+cargo test --manifest-path .\src-tauri\Cargo.toml
 ```
 
 The results grid and Ctrl+C tests run the built frontend in a browser with a mock host, so they need no database (`npx playwright install chromium` once, or set `CHROMIUM_PATH`):
@@ -97,12 +113,14 @@ npm run build
 npm run test:ui
 ```
 
-### 2. Publish the .NET 10 Sidecar
+### 2. Publish the .NET 10 Sidecar (Required Before Running Tauri)
+> **Important:** Tauri bundles `src-tauri\binaries\sql-engine-x86_64-pc-windows-msvc.exe` during both `tauri dev` and `tauri build`. Run this step at least once (or run `setup-windows.ps1`) before starting Tauri.
+
 On Windows (PowerShell):
 ```powershell
-.\scripts\build-sidecar.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\build-sidecar.ps1
 ```
-Produces `src-tauri/binaries/sql-engine-x86_64-pc-windows-msvc.exe`.
+Produces `src-tauri\binaries\sql-engine-x86_64-pc-windows-msvc.exe`.
 
 On Linux/macOS (cross-publish `win-x64` or `linux-x64`):
 ```bash
@@ -110,17 +128,27 @@ On Linux/macOS (cross-publish `win-x64` or `linux-x64`):
 ```
 
 ### 3. Run in Desktop Development Mode
-```bash
+```powershell
 npm install
 npm run tauri dev
 ```
+*(The first Rust compile takes ~1–3 minutes; subsequent runs start in seconds.)*
 
-### 4. Build Windows Installer (`.msi` / `.exe`)
+### 4. Build Windows Installers (`.msi` / `.exe`)
 ```powershell
-.\scripts\build-sidecar.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\build-sidecar.ps1
 npm install
 npm run tauri build
 ```
+Built installers and executables are output to:
+- `src-tauri\target\release\bundle\msi\LocalZeroSQL_0.1.0_x64_en-US.msi`
+- `src-tauri\target\release\bundle\nsis\LocalZeroSQL_0.1.0_x64-setup.exe`
+- `src-tauri\target\release\local-zero-sql.exe` *(keep `sql-engine.exe` in the same folder if moving the portable binary manually)*
+
+### Troubleshooting (Windows Build)
+- **`resource path binaries\sql-engine-x86_64-pc-windows-msvc.exe doesn't exist`:** The `.NET 10` sidecar hasn't been built yet. Run `powershell -ExecutionPolicy Bypass -File .\scripts\build-sidecar.ps1`, then re-run `npm run tauri dev`.
+- **`linker 'link.exe' not found` during Rust compile:** Visual Studio Build Tools are missing the **"Desktop development with C++"** workload. Re-run `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1` or add the workload in Visual Studio Installer, then reopen PowerShell.
+- **PowerShell execution policy blocks `.ps1` scripts:** Run scripts with `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1`.
 
 ### 5. Retake the Documentation Pictures
 ```bash
