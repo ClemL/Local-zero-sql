@@ -28,7 +28,7 @@ import type {
   DatabaseNode,
   EnvironmentKind,
   SavedConnectionSummary,
-  ThemeMode,
+  ShownTheme,
 } from "../types";
 
 interface ConnectionBarProps {
@@ -48,7 +48,7 @@ interface ConnectionBarProps {
   sidebarOpen: boolean;
   historyCount: number;
   historyOpen: boolean;
-  theme: ThemeMode;
+  theme: ShownTheme;
   onToggleTheme: () => void;
   onToggleSidebar: () => void;
   onSelectConnection: (id: string) => void;
@@ -512,13 +512,13 @@ export function ConnectionBar({
             type="button"
             onClick={onToggleTheme}
             title={
-              theme === "dark"
+              theme === "dark" || theme === "oled"
                 ? "Switch to Light Mode"
                 : "Switch to Dark Mode"
             }
             className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-surface-800 border border-border-subtle text-ink-300 hover:text-ink-50 transition-colors"
           >
-            {theme === "dark" ? (
+            {theme === "dark" || theme === "oled" ? (
               <Sun className="w-3.5 h-3.5 text-amber-300" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-sky-600" />
