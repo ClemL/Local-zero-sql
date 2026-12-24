@@ -28,8 +28,21 @@ import {
 } from "./lib/ipc";
 import { forgetSchema, loadRemembered } from "./lib/schemaCache";
 import { ChangeConnectionDialog } from "./components/ChangeConnectionDialog";
+import { DisplaySettingsDialog } from "./components/DisplaySettingsDialog";
 import { MenuBar, type Menu } from "./components/MenuBar";
 import { OptionsDialog } from "./components/OptionsDialog";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import {
+  applyDisplay,
+  isDarkTheme,
+  loadDisplay,
+  onSchemeChange,
+  saveDisplay,
+  type Display,
+  type ShownTheme,
+  type ThemeId,
+} from "./lib/display";
+import { STANDARD, listenForHotkeys, type Binding, type ShortcutItem } from "./lib/hotkeys";
 import { hasTextSelection } from "./lib/textSelection";
 import type { ColumnFormat } from "./lib/cellFormat";
 import type {
@@ -38,12 +51,32 @@ import type {
   QueryTab,
   SavedConnectionSummary,
   SidecarHealth,
-  ThemeMode,
 } from "./types";
 
 const MAX_HISTORY_ENTRIES = 200;
-const THEME_STORAGE_KEY = "localzerosql.theme";
 const FONT_SIZE_STORAGE_KEY = "localzerosql.editorFontSize";
+
+const HELP_BINDINGS: readonly Binding<"help">[] = [{ action: "help", ...STANDARD.help }];
+
+const SHORTCUT_ITEMS: readonly ShortcutItem[] = [
+  { group: "Everywhere", label: "File menu (O Open, S Save, A Save As)", hotkey: "Alt+F" },
+  { group: "Everywhere", label: "Query menu (D Disconnect, C Connection, X Execute, E Cancel, P Plan)", hotkey: "Alt+Q" },
+  { group: "Everywhere", label: "Tools menu (C Clear Token Cache, O Options)", hotkey: "Alt+T" },
+  { group: "Query", label: "Execute query or selection", hotkey: "F5 or Ctrl+Enter" },
+  { group: "Query", label: "Cancel executing query", hotkey: "Shift+F5 or Ctrl+C" },
+  { group: "Query", label: "Display estimated execution plan", hotkey: "Ctrl+L" },
+  { group: "Query", label: "DBA diagnostic snippet palette", hotkey: "Ctrl+Shift+P" },
+  { group: "Files & tabs", label: "Open local .sql script", hotkey: "Ctrl+O" },
+  { group: "Files & tabs", label: "Save .sql script", hotkey: "Ctrl+S" },
+  { group: "Files & tabs", label: "New query tab", hotkey: "Ctrl+N" },
+  { group: "Files & tabs", label: "Close query tab", hotkey: "Ctrl+W" },
+  { group: "Results & editor", label: "Toggle results pane", hotkey: "Ctrl+R" },
+  { group: "Results & editor", label: "Copy selected cells or rows (CSV)", hotkey: "Ctrl+C" },
+  { group: "Results & editor", label: "Copy selected cells or rows with headers", hotkey: "Ctrl+Shift+C" },
+  { group: "Results & editor", label: "Comment selected lines", hotkey: "Ctrl+K, Ctrl+C" },
+  { group: "Results & editor", label: "Uncomment selected lines", hotkey: "Ctrl+K, Ctrl+U" },
+  { group: "Results & editor", label: "Zoom editor font in / out / reset", hotkey: "Ctrl++ / Ctrl+- / Ctrl+0" },
+];
 
 const INITIAL_SQL = `-- LocalZeroSQL (Zero-Egress T-SQL Client)
 -- F5 / Ctrl+Enter: Execute   | Shift+F5: Cancel    | Ctrl+L: Estimated Plan
@@ -57,16 +90,6 @@ SELECT
 
 const MIN_FONT_SIZE = 10;
 const MAX_FONT_SIZE = 22;
-
-function loadInitialTheme(): ThemeMode {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "light" || saved === "dark") return saved;
-  } catch {
-    // Ignore storage access restrictions
-  }
-  return "dark";
-}
 
 function loadInitialFontSize(): number {
   try {
@@ -139,7 +162,8 @@ interface PendingDangerousExecution {
 }
 
 export function App() {
-  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
+  const [display, setDisplay] = useState<Display>(loadDisplay);
+  const [resolvedTheme, setResolvedTheme] = useState<ShownTheme>(() => applyDisplay(display));
   const [editorFontSize, setEditorFontSize] = useState<number>(loadInitialFontSize);
   const [stackResults, toggleStackResults] = useStoredToggle("localzerosql.stackResults");
   const [inlineMessages, toggleInlineMessages] = useStoredToggle("localzerosql.inlineMessages");
@@ -171,6 +195,8 @@ export function App() {
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [changeConnectionOpen, setChangeConnectionOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [history, setHistory] = useState<QueryHistoryEntry[]>([]);
   const [pendingDanger, setPendingDanger] =
     useState<PendingDangerousExecution | null>(null);
@@ -182,22 +208,30 @@ export function App() {
   const lastRunSqlRef = useRef<string | null>(null);
   const mainSplitRef = useRef<HTMLDivElement | null>(null);
 
-  // Apply Dark / Light root class & persist preference locally (non-secret UI setting)
+  const handleDisplayChange = useCallback((next: Display) => {
+    setDisplay(next);
+    saveDisplay(next);
+    setResolvedTheme(applyDisplay(next));
+  }, []);
+
+  // Keep DOM attributes and Monaco synced with display settings and OS prefers-color-scheme changes
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "light") {
-      root.classList.remove("dark");
-      root.classList.add("light");
-    } else {
-      root.classList.remove("light");
-      root.classList.add("dark");
-    }
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore
-    }
-  }, [theme]);
+    setResolvedTheme(applyDisplay(display));
+    if (display.theme !== "system") return;
+    return onSchemeChange(() => {
+      setResolvedTheme(applyDisplay(display));
+    });
+  }, [display]);
+
+  // Shared ? and F1 Keyboard shortcuts listener (respects text inputs, Monaco, and dialogs)
+  useEffect(() => {
+    return listenForHotkeys(
+      () => HELP_BINDINGS,
+      (action) => {
+        if (action === "help") setShortcutsOpen(true);
+      }
+    );
+  }, []);
 
   useEffect(() => {
     try {
@@ -1011,8 +1045,15 @@ export function App() {
       <MenuBar
         menus={menus}
         suspended={
-          modalOpen || snippetsOpen || changeConnectionOpen || optionsOpen || pendingDanger !== null
+          modalOpen ||
+          snippetsOpen ||
+          changeConnectionOpen ||
+          optionsOpen ||
+          displayOpen ||
+          shortcutsOpen ||
+          pendingDanger !== null
         }
+        onOpenDisplaySettings={() => setDisplayOpen(true)}
       />
       <ConnectionBar
         connections={connections}
@@ -1035,8 +1076,13 @@ export function App() {
         sidebarOpen={sidebarOpen}
         historyCount={history.length}
         historyOpen={historyOpen}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        theme={resolvedTheme}
+        onToggleTheme={() =>
+          handleDisplayChange({
+            ...display,
+            theme: isDarkTheme(resolvedTheme) ? "light" : "dark",
+          })
+        }
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
         onSelectConnection={handleSelectConnection}
         onSelectDatabase={handleSelectDatabase}
@@ -1130,7 +1176,7 @@ export function App() {
               tabs={tabs}
               activeTabId={activeTab.id}
               connectionsById={connectionsById}
-              theme={theme}
+              theme={resolvedTheme}
               fontSize={editorFontSize}
               errorMessages={activeErrorMessages}
               onSelectTab={setActiveTabId}
@@ -1148,6 +1194,7 @@ export function App() {
               onOpenSqlFile={() => void handleOpenSqlFile()}
               onSaveSqlFile={() => void handleSaveSqlFile()}
               onOpenSnippets={() => setSnippetsOpen(true)}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
             />
           </div>
 
@@ -1311,8 +1358,8 @@ export function App() {
 
       {optionsOpen && (
         <OptionsDialog
-          theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          theme={display.theme}
+          onThemeChange={(theme: ThemeId) => handleDisplayChange({ ...display, theme })}
           fontSize={editorFontSize}
           minFontSize={MIN_FONT_SIZE}
           maxFontSize={MAX_FONT_SIZE}
@@ -1322,6 +1369,25 @@ export function App() {
           inlineMessages={inlineMessages}
           onToggleInlineMessages={toggleInlineMessages}
           onClose={() => closeDialog(setOptionsOpen)}
+        />
+      )}
+
+      {displayOpen && (
+        <DisplaySettingsDialog
+          display={display}
+          onChange={handleDisplayChange}
+          onOpenShortcuts={() => {
+            setDisplayOpen(false);
+            setShortcutsOpen(true);
+          }}
+          onClose={() => setDisplayOpen(false)}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          items={SHORTCUT_ITEMS}
+          onClose={() => setShortcutsOpen(false)}
         />
       )}
 

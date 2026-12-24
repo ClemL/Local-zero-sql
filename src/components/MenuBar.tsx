@@ -22,6 +22,7 @@ interface MenuBarProps {
   menus: Menu[];
   /** While a dialog is open, its keys are its own. */
   suspended: boolean;
+  onOpenDisplaySettings?: () => void;
 }
 
 function UnderlinedLabel({ label, accessKey }: { label: string; accessKey: string }) {
@@ -39,7 +40,7 @@ function UnderlinedLabel({ label, accessKey }: { label: string; accessKey: strin
  * File, Query and Tools. Focus stays where it was while a menu is open, so the editor keeps its selection and
  * the commands act on it; keys are caught on the window instead.
  */
-export function MenuBar({ menus, suspended }: MenuBarProps) {
+export function MenuBar({ menus, suspended, onOpenDisplaySettings }: MenuBarProps) {
   const [open, setOpen] = useState<{ menu: number; item: number } | null>(null);
 
   const run = (item: MenuItem) => {
@@ -157,6 +158,30 @@ export function MenuBar({ menus, suspended }: MenuBarProps) {
           </div>
         );
       })}
+      {onOpenDisplaySettings && (
+        <button
+          type="button"
+          className="ml-auto lzs-gear-btn"
+          aria-label="Display settings"
+          aria-haspopup="dialog"
+          title="Theme, density, text size, button size, this screen and the keyboard shortcuts"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            setOpen(null);
+            onOpenDisplaySettings();
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path
+              d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-2.5a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1l-.4-2.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      )}
     </nav>
   );
 }

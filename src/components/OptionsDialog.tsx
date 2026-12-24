@@ -1,9 +1,9 @@
-import type { ThemeMode } from "../types";
+import { THEMES, type ThemeId } from "../lib/display";
 import { Dialog } from "./Dialog";
 
 interface OptionsDialogProps {
-  theme: ThemeMode;
-  onToggleTheme: () => void;
+  theme: ThemeId;
+  onThemeChange: (theme: ThemeId) => void;
   fontSize: number;
   minFontSize: number;
   maxFontSize: number;
@@ -21,7 +21,7 @@ const FIELD =
 /** Settings that apply to the whole app. They take effect at once and are kept between sessions. */
 export function OptionsDialog({
   theme,
-  onToggleTheme,
+  onThemeChange,
   fontSize,
   minFontSize,
   maxFontSize,
@@ -39,9 +39,17 @@ export function OptionsDialog({
       <div className="p-4 space-y-4 text-xs text-ink-100">
         <label className="flex items-center justify-between gap-4">
           Theme
-          <select data-autofocus value={theme} onChange={onToggleTheme} className={FIELD}>
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
+          <select
+            data-autofocus
+            value={theme}
+            onChange={(e) => onThemeChange(e.target.value as ThemeId)}
+            className={FIELD}
+          >
+            {THEMES.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
           </select>
         </label>
         <label className="flex items-center justify-between gap-4">

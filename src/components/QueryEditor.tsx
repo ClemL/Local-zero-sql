@@ -6,12 +6,12 @@ import {
 } from "react";
 import * as monaco from "monaco-editor";
 import { Loader2, Pin, Plus, X } from "lucide-react";
-import { applyMonacoTheme, ensureMonacoConfigured } from "../monacoSetup";
+import { applyMonacoTheme, ensureMonacoConfigured, monacoThemeName } from "../monacoSetup";
 import type {
   QueryMessage,
   QueryTab,
   SavedConnectionSummary,
-  ThemeMode,
+  ShownTheme,
 } from "../types";
 
 export interface QueryEditorHandle {
@@ -25,7 +25,7 @@ interface QueryEditorProps {
   tabs: QueryTab[];
   activeTabId: string;
   connectionsById: Record<string, SavedConnectionSummary>;
-  theme: ThemeMode;
+  theme: ShownTheme;
   fontSize: number;
   errorMessages: QueryMessage[];
   onSelectTab: (id: string) => void;
@@ -39,6 +39,7 @@ interface QueryEditorProps {
   onOpenSqlFile: () => void;
   onSaveSqlFile: () => void;
   onOpenSnippets: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
@@ -61,6 +62,7 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       onOpenSqlFile,
       onSaveSqlFile,
       onOpenSnippets,
+      onOpenShortcuts,
     },
     ref
   ) {
@@ -97,6 +99,9 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
 
     const onOpenSnippetsRef = useRef(onOpenSnippets);
     onOpenSnippetsRef.current = onOpenSnippets;
+
+    const onOpenShortcutsRef = useRef(onOpenShortcuts);
+    onOpenShortcutsRef.current = onOpenShortcuts;
 
     const getSelectionOrAll = (): string => {
       const editor = editorRef.current;
@@ -142,13 +147,13 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       ensureMonacoConfigured();
 
       const editor = monaco.editor.create(containerRef.current, {
-        theme: theme === "light" ? "localzerosql-light" : "localzerosql-dark",
+        theme: monacoThemeName(theme),
         language: "sql",
         automaticLayout: false,
         fontSize,
         lineHeight: Math.round(fontSize * 1.54),
         fontFamily:
-          "'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace",
+          "'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace",
         fontLigatures: true,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
@@ -163,6 +168,11 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       });
 
       editorRef.current = editor;
+
+      // F1 opens LocalZeroSQL's Keyboard shortcuts dialog rather than Monaco's command palette
+      editor.addCommand(monaco.KeyCode.F1, () => {
+        onOpenShortcutsRef.current();
+      });
 
       // SSMS-aligned keybindings
       editor.addCommand(monaco.KeyCode.F5, () => {

@@ -189,7 +189,7 @@ export interface SchemaAutocompleteSnapshot {
   columnsByObject: Record<string, { name: string; dataType: string }[]>;
 }
 
-export type ThemeMode = "dark" | "light";
+export type { ThemeId as ThemeMode, ShownTheme } from "./lib/display";
 
 export interface CloseSessionResult {
   sessionId: string;
