@@ -166,6 +166,19 @@ function NumberOptions({
   );
 }
 
+/** The options a column's type has, for the popover and the column panel. */
+export function FormatOptions({
+  dataTypeName,
+  format,
+  onChange,
+}: Pick<ColumnFormatPopoverProps, "dataTypeName" | "format" | "onChange">) {
+  return format.kind === "datetime" ? (
+    <DateTimeOptions hasDate={dataTypeName.toLowerCase() !== "time"} format={format} onChange={onChange} />
+  ) : (
+    <NumberOptions format={format} onChange={onChange} />
+  );
+}
+
 /** Display options for one result column, shown while its header is hovered. */
 export function ColumnFormatPopover({
   columnName,
@@ -213,15 +226,7 @@ export function ColumnFormatPopover({
           </button>
         )}
       </div>
-      {format.kind === "datetime" ? (
-        <DateTimeOptions
-          hasDate={dataTypeName.toLowerCase() !== "time"}
-          format={format}
-          onChange={onChange}
-        />
-      ) : (
-        <NumberOptions format={format} onChange={onChange} />
-      )}
+      <FormatOptions dataTypeName={dataTypeName} format={format} onChange={onChange} />
     </div>,
     document.body
   );

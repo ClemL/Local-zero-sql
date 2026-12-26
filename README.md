@@ -41,8 +41,10 @@ Minimal, zero-egress Windows desktop SQL Server & Azure SQL query client built w
 │   │   ├── Sidebar.tsx                # Saved connections + lazy Object Explorer (Schemas, Tables, Views, Columns)
 │   │   ├── QueryEditor.tsx            # Multi-tab locally bundled Monaco T-SQL editor (F5 / Ctrl+Enter / Shift+F5)
 │   │   ├── ResultsPane.tsx            # Tabbed virtualized result grids + Messages tab + CSV/JSON export
+│   │   ├── NotebookView, CompareView, SlimBar, SideRail, FinderPalette, ResultsDetail.tsx  # The other layouts' parts
 │   │   └── ConnectionModal.tsx        # Add/Edit/Test ADO.NET connection strings with auth templates
 │   ├── lib/
+│   │   ├── layout.ts, notebook.ts, compare.ts  # Layout choice, `-- %%` cells, row comparison (pure, tested)
 │   │   ├── ipc.ts                     # Typed Tauri invoke() wrappers
 │   │   └── export.ts                  # RFC 4180 CSV & JSON serializers + Tauri dialog/fs export
 │   └── App.tsx
@@ -167,7 +169,7 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - `Ctrl+Shift+P`: Open the command palette, which runs any action by name (outside the editor, also `Ctrl+K` or `/`)
 - `Ctrl+K, Ctrl+X`: Open built-in DBA Diagnostic Snippet Palette
 - `F1` or `?`: List the keyboard shortcuts (inside the editor, `F1`)
-- `Ctrl+R`: Toggle Results pane visibility
+- `Ctrl+R`: Toggle Results pane visibility (in the One bar layout: switch between the query and its results)
 - `Ctrl+O` / `Ctrl+S`: Open / save local `.sql` script files
 - `Ctrl+N` / `Ctrl+W`: New / close query tab
 - `Ctrl+K, Ctrl+C` / `Ctrl+K, Ctrl+U`: Comment / uncomment selected lines
@@ -176,6 +178,7 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - `Ctrl+Shift+C` (in results grid): The same, with the column names as the first line
 
 ## Productivity & Safety Features
+- **Eight layouts** (Tools > Options > Layout): Classic, Results first, Notebook, Side by side, Compare servers, One bar, Command line and Docked. See [Features](docs/features.md#layouts).
 - **Display settings:** The gear at the menu bar's end holds the theme (System, Light, Dark, OLED, High contrast, Terminal, Paper, Fluent) for the window and Monaco alike, the header (Standard or Compact), density, text size and button size, persisted locally.
 - **Database Switcher & Pinned Sessions:** Switch `Initial Catalog` per tab from `sys.databases`, or pin a dedicated `SqlConnection` per tab for `#temp` tables and explicit `BEGIN TRAN` / `ROLLBACK` / `COMMIT` with a live `OPEN TRAN (@@TRANCOUNT)` warning badge.
 - **Clear Entra Token Cache:** The key button signs Entra ID accounts out of the app and drops pooled and pinned Entra connections, so the next connection uses your current groups and roles.

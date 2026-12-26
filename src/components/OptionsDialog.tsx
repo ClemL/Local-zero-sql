@@ -1,9 +1,12 @@
 import { THEMES, type ThemeId } from "../lib/display";
+import { LAYOUTS, NARROW_WINDOW, isSlim, type LayoutId } from "../lib/layout";
 import { Dialog } from "./Dialog";
 
 interface OptionsDialogProps {
   theme: ThemeId;
   onThemeChange: (theme: ThemeId) => void;
+  layout: LayoutId;
+  onLayoutChange: (layout: LayoutId) => void;
   fontSize: number;
   minFontSize: number;
   maxFontSize: number;
@@ -22,6 +25,8 @@ const FIELD =
 export function OptionsDialog({
   theme,
   onThemeChange,
+  layout,
+  onLayoutChange,
   fontSize,
   minFontSize,
   maxFontSize,
@@ -52,6 +57,27 @@ export function OptionsDialog({
             ))}
           </select>
         </label>
+        <div className="space-y-1.5">
+          <label className="flex items-center justify-between gap-4">
+            Layout
+            <select
+              value={layout}
+              aria-describedby="layout-tip"
+              onChange={(e) => onLayoutChange(e.target.value as LayoutId)}
+              className={FIELD}
+            >
+              {LAYOUTS.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p id="layout-tip" className="text-[11px] text-ink-400">
+            {LAYOUTS.find((l) => l.id === layout)?.tip}.
+            {!isSlim(layout) && ` In a window under ${NARROW_WINDOW} px wide it shows as Docked.`}
+          </p>
+        </div>
         <label className="flex items-center justify-between gap-4">
           Editor font size
           <select

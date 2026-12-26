@@ -18,6 +18,7 @@ The pictures were taken from the app's frontend with the database replaced by ma
 - [Object Explorer](#object-explorer)
 - [DBA snippets and history](#dba-snippets-and-history)
 - [Keyboard shortcuts](#keyboard-shortcuts)
+- [Layouts](#layouts)
 - [Display settings and themes](#display-settings-and-themes)
 - [Security](#security)
 
@@ -175,6 +176,30 @@ one-click reopen. It lives in memory only and is never written to disk.
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom the editor |
 | **Ctrl+C** (in the grid) | Copy the selected cells or rows, separated by commas |
 | **Ctrl+Shift+C** (in the grid) | The same, with the column names first |
+
+## Layouts
+
+**Tools > Options > Layout** rearranges the window, and so does the command palette (type `layout`). The choice is kept
+between sessions. The queries, their results and the editor's undo history stay when you switch.
+
+| Layout | What it is for |
+|---|---|
+| **Classic** | The default: Object Explorer on the left, the query above its results. |
+| **Results first** | After a run the query folds to one line and the grid takes the window. A panel beside it shows the selected column's sum, average, minimum, maximum, distinct and NULL counts, and its display format. **Edit query** brings the editor back; so does an error. |
+| **Notebook** | One `.sql` file as named queries, each with its own results. A comment line `-- %% Name` starts a query, so SSMS and `sqlcmd` still run the whole file. **F5** runs the query you are in; **Run all** goes from top to bottom and stops at the first error. Results are not saved in the file. |
+| **Side by side** | The query on the left and its results on the right, with a narrow rail for Object Explorer, files, snippets and history. |
+| **Compare servers** | Runs one query on every ticked connection and marks what differs: changed values, and rows that a server lacks. Only the active connection is ticked at first. |
+| **One bar** | One toolbar, and the query or its results over the whole window. **Ctrl+R** switches. |
+| **Command line** | The editor alone. The status bar reports the outcome and **Ctrl+R** opens the results. The command palette also finds tables, views, procedures and past queries: **Enter** opens one, **Tab** inserts a table's columns. |
+| **Docked** | For a narrow window beside another app: the grid, and below it every column of the selected row. |
+
+In a window under 960 pixels wide, Classic, Results first, Notebook, Side by side and Compare servers show as Docked
+until the window is wider again.
+
+Compare servers always runs Read-Only, whatever the tab or the connection allows, and each connection uses its own
+default database. Rows are matched by the first column that is unique on the first server; tick other columns under
+**Match rows by** to change that. Numbers are compared by value (`10.5` equals `10.50`) and identifiers with leading
+zeros as text. It reads up to 20,000 rows per server and says so when there are more.
 
 ## Display settings and themes
 

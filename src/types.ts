@@ -240,6 +240,8 @@ export interface QueryTab {
   runningStartedAt: number | null;
   activeQueryId: string | null;
   lastResult: ExecuteQueryResult | null;
+  /** What produced lastResult: the selection, or the whole text. */
+  lastRunSql: string | null;
   lastPlan: EstimatedPlanResult | null;
   lastError: string | null;
 }

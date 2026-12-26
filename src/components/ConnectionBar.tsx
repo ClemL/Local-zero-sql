@@ -70,9 +70,13 @@ interface ConnectionBarProps {
   onStreamExport: (format: "csv" | "json") => void;
   onExecute: () => void;
   onCancel: () => void;
+  /** The layout has these buttons in its side rail. */
+  hideFileGroup?: boolean;
+  /** Comparing servers never writes, whatever the tab's own Read-Only setting is. */
+  comparing?: boolean;
 }
 
-const ENV_STYLES: Record<
+export const ENV_STYLES: Record<
   EnvironmentKind,
   { label: string; badge: string; dot: string; stripe: string }
 > = {
@@ -134,6 +138,8 @@ export function ConnectionBar({
   onStreamExport,
   onExecute,
   onCancel,
+  hideFileGroup = false,
+  comparing = false,
 }: ConnectionBarProps) {
   const [streamMenuOpen, setStreamMenuOpen] = useState(false);
 
@@ -157,6 +163,7 @@ export function ConnectionBar({
             type="button"
             onClick={onToggleSidebar}
             title={sidebarOpen ? "Hide Object Explorer" : "Show Object Explorer"}
+            hidden={hideFileGroup}
             className={`p-1.5 rounded hover:bg-surface-800 transition-colors ${
               sidebarOpen ? "text-ink-200" : "text-ink-400"
             }`}
@@ -255,7 +262,7 @@ export function ConnectionBar({
           </div>
 
           {/* Script Files, Snippets & History */}
-          <div className="hidden md:flex items-center gap-0.5 pl-1.5 border-l border-border-subtle">
+          <div className={`${hideFileGroup ? "hidden" : "hidden md:flex"} items-center gap-0.5 pl-1.5 border-l border-border-subtle`}>
             <button
               type="button"
               onClick={onOpenSqlFile}
@@ -403,7 +410,9 @@ export function ConnectionBar({
           <button
             type="button"
             onClick={onToggleReadOnly}
+            disabled={comparing}
             title={
+              comparing ? "Comparing servers is always Read-Only." :
               effectiveReadOnly
                 ? "Read-Only Guard ENABLED: blocks write & DDL keywords locally."
                 : "Read-Only Guard OFF: write & DDL statements permitted (missing-WHERE confirmation still active)."
@@ -440,7 +449,7 @@ export function ConnectionBar({
             <button
               type="button"
               onClick={() => setStreamMenuOpen((o) => !o)}
-              disabled={!activeConnection || isRunning}
+              disabled={!activeConnection || isRunning || comparing}
               title="Run query and stream rows directly from .NET sidecar to disk (O(1) RAM for 500k+ rows)"
               className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-850 hover:bg-surface-750 disabled:opacity-40 border border-border-strong text-ink-200 transition-colors"
             >
