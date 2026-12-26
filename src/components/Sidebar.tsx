@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -47,6 +47,15 @@ interface SidebarProps {
   onDeleteConnection: (id: string) => void;
   onInsertSql: (snippet: string) => void;
   onOpenSqlInNewTab: (title: string, sql: string) => void;
+  /** Load every schema's objects, not only the expanded ones, so the palette can find them. */
+  loadEverySchema?: boolean;
+}
+
+export interface SidebarHandle {
+  objects: () => SchemaObjectNode[];
+  /** Opens a SELECT TOP (1000) of a table or view, or a procedure's or function's script. */
+  open: (obj: SchemaObjectNode) => void;
+  columnNames: (obj: SchemaObjectNode) => Promise<string[]>;
 }
 
 function formatSqlType(col: ColumnNode): string {
@@ -74,7 +83,7 @@ function formatCompactCount(count: number): string {
   return String(count);
 }
 
-export function Sidebar({
+export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar({
   connections,
   activeConnection,
   activeDatabase,
@@ -84,7 +93,8 @@ export function Sidebar({
   onDeleteConnection,
   onInsertSql,
   onOpenSqlInNewTab,
-}: SidebarProps) {
+  loadEverySchema = false,
+}, ref) {
   const [schemas, setSchemas] = useState<SchemaNode[]>([]);
   const [loadingSchemas, setLoadingSchemas] = useState(false);
   const [schemaError, setSchemaError] = useState<string | null>(null);
@@ -314,6 +324,41 @@ export function Sidebar({
       setScriptingKey(null);
     }
   };
+
+  // Schemas it already asked for, so one that fails to load is not asked for again and again
+  const requestedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!loadEverySchema || !activeConnection) return;
+    const { id } = activeConnection;
+    const loadId = loadIdRef.current;
+    for (const { name } of schemas) {
+      const request = `${loadId}/${name}`;
+      if (objectsBySchema[name] || loadingObjects[name] || requestedRef.current.has(request)) continue;
+      requestedRef.current.add(request);
+      void loadRemembered(
+        activeDistant,
+        id,
+        `objects/${activeDatabase ?? ""}/${name}`,
+        () => fetchSchemaObjects(id, name, activeDatabase),
+        (objs) => {
+          if (loadIdRef.current === loadId) setObjectsBySchema((prev) => ({ ...prev, [name]: objs }));
+        }
+      ).catch(() => {
+        // Expanding the schema in Object Explorer tries again and reports the error
+      });
+    }
+  }, [loadEverySchema, schemas, objectsBySchema, loadingObjects, activeConnection, activeDatabase, activeDistant]);
+
+  useImperativeHandle(ref, () => ({
+    objects: () => Object.values(objectsBySchema).flat(),
+    open: (obj) =>
+      void (obj.objectType === "TABLE" || obj.objectType === "VIEW" ? handleSelectTopExplicit(obj) : handleScriptDefinition(obj)),
+    columnNames: async (obj) => {
+      if (!activeConnection) return [];
+      const known = columnsByObject[`${obj.schema}.${obj.name}`];
+      return (known ?? (await fetchObjectColumns(activeConnection.id, obj.schema, obj.name, activeDatabase))).map((c) => c.name);
+    },
+  }));
 
   const normalizedFilter = filter.trim().toLowerCase();
 
@@ -691,4 +736,4 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});

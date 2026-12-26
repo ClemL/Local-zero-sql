@@ -41,6 +41,95 @@ interface QueryEditorProps {
   onOpenSnippets: () => void;
   onOpenPalette: () => void;
   onOpenShortcuts: () => void;
+  hideTabs?: boolean;
+  /** The text is being edited elsewhere (the notebook), so catch up only once this is shown again. */
+  detached?: boolean;
+}
+
+interface TabStripProps {
+  tabs: QueryTab[];
+  activeTabId: string;
+  connectionsById: Record<string, SavedConnectionSummary>;
+  onSelect: (id: string) => void;
+  onAdd: () => void;
+  onClose: (id: string) => void;
+}
+
+/** The query tabs, above the editor or the notebook. */
+export function TabStrip({ tabs, activeTabId, connectionsById, onSelect, onAdd, onClose }: TabStripProps) {
+  return (
+    <div className="flex h-9 items-center bg-surface-900 border-b border-border-subtle px-1 gap-0.5 overflow-x-auto shrink-0 select-none">
+      {tabs.map((tab) => {
+        const isActive = tab.id === activeTabId;
+        const isDirty = tab.sql !== tab.savedSql;
+        const conn = tab.connectionId ? connectionsById[tab.connectionId] : null;
+        const dotClass =
+          conn?.environment === "prod"
+            ? "bg-red-500"
+            : conn?.environment === "staging"
+              ? "bg-amber-400"
+              : conn
+                ? "bg-emerald-400"
+                : "bg-ink-500";
+
+        return (
+          <div
+            key={tab.id}
+            onClick={() => onSelect(tab.id)}
+            title={tab.filePath ?? tab.title}
+            className={`group h-7 px-2.5 rounded-t flex items-center gap-1.5 cursor-pointer border-b-2 transition-colors shrink-0 ${
+              isActive
+                ? "bg-surface-950 text-ink-50 border-sky-400"
+                : "bg-transparent hover:bg-surface-850 text-ink-400 hover:text-ink-200 border-transparent"
+            }`}
+          >
+            {tab.isRunning ? (
+              <Loader2 className="w-3 h-3 animate-spin text-sky-400 shrink-0" />
+            ) : (
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
+            )}
+            {tab.usePinnedSession && (
+              <Pin
+                className={`w-2.5 h-2.5 shrink-0 ${
+                  tab.openTransactionCount > 0 ? "text-red-400" : "text-sky-400"
+                }`}
+              />
+            )}
+            <span className="text-xs font-medium whitespace-nowrap">
+              {tab.title}
+              {isDirty && (
+                <span className="text-sky-400 ml-1" title="Unsaved changes">
+                  •
+                </span>
+              )}
+            </span>
+            {tabs.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(tab.id);
+                }}
+                title="Close tab (Ctrl+W)"
+                className="p-0.5 rounded opacity-60 hover:opacity-100 hover:bg-surface-750 transition-opacity"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        onClick={onAdd}
+        title="New Query Tab (Ctrl+N)"
+        className="h-7 w-7 ml-0.5 rounded flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-surface-850 transition-colors shrink-0"
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
 }
 
 export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
@@ -65,6 +154,8 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       onOpenSnippets,
       onOpenPalette,
       onOpenShortcuts,
+      hideTabs = false,
+      detached = false,
     },
     ref
   ) {
@@ -277,7 +368,7 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
     // Synchronize Monaco models when tabs change
     useEffect(() => {
       const editor = editorRef.current;
-      if (!editor) return;
+      if (!editor || detached) return;
 
       const tabIds = new Set(tabs.map((t) => t.id));
       for (const [id, model] of modelsRef.current.entries()) {
@@ -309,7 +400,8 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
         model = monaco.editor.createModel(activeTab.sql, "sql");
         modelsRef.current.set(activeTab.id, model);
       } else if (model.getValue() !== activeTab.sql) {
-        model.setValue(activeTab.sql);
+        // An edit rather than setValue, which would drop the undo history
+        model.pushEditOperations([], [{ range: model.getFullModelRange(), text: activeTab.sql }], () => null);
       }
 
       if (editor.getModel() !== model) {
@@ -320,7 +412,7 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
         }
       }
       editor.layout();
-    }, [tabs, activeTabId]);
+    }, [tabs, activeTabId, detached]);
 
     // Render SQL Server error line numbers as red squiggly markers in Monaco
     useEffect(() => {
@@ -352,78 +444,9 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
 
     return (
       <section className="h-full flex flex-col bg-surface-950 overflow-hidden">
-        {/* Query Tab Bar */}
-        <div className="h-9 flex items-center bg-surface-900 border-b border-border-subtle px-1 gap-0.5 overflow-x-auto shrink-0 select-none">
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTabId;
-            const isDirty = tab.sql !== tab.savedSql;
-            const conn = tab.connectionId ? connectionsById[tab.connectionId] : null;
-            const dotClass =
-              conn?.environment === "prod"
-                ? "bg-red-500"
-                : conn?.environment === "staging"
-                  ? "bg-amber-400"
-                  : conn
-                    ? "bg-emerald-400"
-                    : "bg-ink-500";
-
-            return (
-              <div
-                key={tab.id}
-                onClick={() => onSelectTab(tab.id)}
-                title={tab.filePath ?? tab.title}
-                className={`group h-7 px-2.5 rounded-t flex items-center gap-1.5 cursor-pointer border-b-2 transition-colors shrink-0 ${
-                  isActive
-                    ? "bg-surface-950 text-ink-50 border-sky-400"
-                    : "bg-transparent hover:bg-surface-850 text-ink-400 hover:text-ink-200 border-transparent"
-                }`}
-              >
-                {tab.isRunning ? (
-                  <Loader2 className="w-3 h-3 animate-spin text-sky-400 shrink-0" />
-                ) : (
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
-                )}
-                {tab.usePinnedSession && (
-                  <Pin
-                    className={`w-2.5 h-2.5 shrink-0 ${
-                      tab.openTransactionCount > 0 ? "text-red-400" : "text-sky-400"
-                    }`}
-                  />
-                )}
-                <span className="text-xs font-medium whitespace-nowrap">
-                  {tab.title}
-                  {isDirty && (
-                    <span className="text-sky-400 ml-1" title="Unsaved changes">
-                      •
-                    </span>
-                  )}
-                </span>
-                {tabs.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.id);
-                    }}
-                    title="Close tab (Ctrl+W)"
-                    className="p-0.5 rounded opacity-60 hover:opacity-100 hover:bg-surface-750 transition-opacity"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={onAddTab}
-            title="New Query Tab (Ctrl+N)"
-            className="h-7 w-7 ml-0.5 rounded flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-surface-850 transition-colors shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        {!hideTabs && (
+          <TabStrip tabs={tabs} activeTabId={activeTabId} connectionsById={connectionsById} onSelect={onSelectTab} onAdd={onAddTab} onClose={onCloseTab} />
+        )}
 
         {/* Monaco Container */}
         <div ref={containerRef} className="flex-1 min-h-0 w-full" />

@@ -21,9 +21,10 @@ Guidance for Claude Code (and anyone else) working in this repository.
 * **Post the links at the end of every response**, so they are one click away:
   * App: https://clems-local-zero-sql.vercel.app
   * Repo: https://github.com/ClemL/Local-zero-sql
-* **Check UI work at desktop window sizes:** the Tauri window opens at 1440×900 with a 960×620 minimum
-  (`src-tauri/tauri.conf.json`), and `playwright.ui.config.ts` tests at 1440×900. Primary runtimes: WebView2 on
-  Windows 10/11, plus current Edge and Chrome on Windows for browser preview and UI tests.
+* **Check UI work at desktop window sizes:** the Tauri window opens at 1440×900 with a 440×620 minimum
+  (`src-tauri/tauri.conf.json`), and `playwright.ui.config.ts` tests at 1440×900; check 960×620 and Docked at 480×900
+  too. Primary runtimes: WebView2 on Windows 10/11, plus current Edge and Chrome on Windows for browser preview and UI
+  tests.
 
 ## What this is
 
@@ -64,8 +65,11 @@ README's "Repository Layout" section names the major files and build commands.
   connections leave no object names on disk (`tests/ui/results.spec.ts` checks this).
 * **Only UI preferences live in `localStorage`**: display settings (`lzs:theme`, `lzs:header`, `lzs:density`, `lzs:text-size`,
   `lzs:button-size`; defaults stored as no key at all so Reset leaves storage clean, migrating legacy
-  `localzerosql.theme`), plus `localzerosql.editorFontSize`, `localzerosql.stackResults`, and
-  `localzerosql.inlineMessages`.
+  `localzerosql.theme`), plus `localzerosql.editorFontSize`, `localzerosql.stackResults`,
+  `localzerosql.inlineMessages`, and `localzerosql.layout` (no key for Classic).
+* **Layouts** (`src/lib/layout.ts`, drawn in `App.tsx`) share one `QueryEditor`, which stays mounted and is hidden with
+  `hidden`: unmounting it loses the undo history. `Sidebar` stays mounted too, because it feeds completion and
+  `FinderPalette`. What `SlimBar` leaves out must be a palette command. `CompareView` always sends `readOnly: true`.
 * **Display settings follow the owner's shared standard:** `src/palette.css` holds the shared theme tokens and system
   font stacks (byte-identical to ZipToContext and the owner's other apps); `src/index.css` maps `--surface-*`,
   `--ink-*`, and `--border-*` onto them for Light, Dark, OLED, and High contrast. `src/looks.css` adds Terminal, Paper and

@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { AlertTriangle, PanelBottomOpen } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
+import { CompareView, type CompareHandle } from "./components/CompareView";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConnectionModal } from "./components/ConnectionModal";
+import { FinderPalette, type Finding } from "./components/FinderPalette";
 import { HistoryDrawer } from "./components/HistoryDrawer";
-import { QueryEditor, type QueryEditorHandle } from "./components/QueryEditor";
+import { NotebookView, type CellRun, type NotebookHandle } from "./components/NotebookView";
+import { QueryEditor, TabStrip, type QueryEditorHandle } from "./components/QueryEditor";
+import { QuerySummary } from "./components/QuerySummary";
 import { ResultsPane } from "./components/ResultsPane";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type SidebarHandle } from "./components/Sidebar";
+import { RAIL_ICONS, SideRail } from "./components/SideRail";
+import { SlimBar } from "./components/SlimBar";
 import { DBA_SNIPPETS, SnippetPalette } from "./components/SnippetPalette";
 import {
   openSqlScriptFromDisk,
@@ -50,10 +57,22 @@ import {
 } from "./lib/display";
 import type { Command } from "./lib/commands";
 import { STANDARD, allKeysLabel, listenForHotkeys, type Binding, type ShortcutItem } from "./lib/hotkeys";
+import {
+  DEFAULT_LAYOUT,
+  LAYOUTS,
+  NARROW_WINDOW,
+  firstSqlLine,
+  isSlim,
+  loadLayout,
+  saveLayout,
+  shownLayout,
+  type LayoutId,
+} from "./lib/layout";
 import { hasTextSelection } from "./lib/textSelection";
 import type { ColumnFormat } from "./lib/cellFormat";
 import type {
   DatabaseNode,
+  ExecuteQueryResult,
   QueryHistoryEntry,
   QueryTab,
   SavedConnectionSummary,
@@ -130,6 +149,22 @@ function useStoredToggle(key: string): [boolean, () => void] {
   return [on, () => setOn((v) => !v)];
 }
 
+const NARROW_QUERY = `(max-width: ${NARROW_WINDOW - 1}px)`;
+
+function useNarrowWindow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches);
+  useEffect(() => {
+    const media = window.matchMedia(NARROW_QUERY);
+    const update = () => setNarrow(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+const failed = (res: ExecuteQueryResult) =>
+  !!res.blockedByReadOnlyGuard || res.cancelled || res.messages.some((m) => m.severity === "error");
+
 /** A tab's own Max Rows, or the default for its connection. */
 function maxRowsFor(tab: QueryTab, conn: SavedConnectionSummary | null | undefined): number {
   return tab.maxRowsPerResultSet ?? (conn?.distant ? 1_000 : 100_000);
@@ -159,6 +194,7 @@ function createTab(
     runningStartedAt: null,
     activeQueryId: null,
     lastResult: null,
+    lastRunSql: null,
     lastPlan: null,
     lastError: null,
   };
@@ -169,6 +205,8 @@ interface PendingDangerousExecution {
   connectionId: string;
   sql: string;
   warning: string;
+  /** The notebook cell it came from. */
+  cellId?: string;
 }
 
 export function App() {
@@ -177,6 +215,17 @@ export function App() {
   const [editorFontSize, setEditorFontSize] = useState<number>(loadInitialFontSize);
   const [stackResults, toggleStackResults] = useStoredToggle("localzerosql.stackResults");
   const [inlineMessages, toggleInlineMessages] = useStoredToggle("localzerosql.inlineMessages");
+
+  const [chosenLayout, setChosenLayout] = useState<LayoutId>(loadLayout);
+  const layout = shownLayout(chosenLayout, useNarrowWindow());
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const beforeCompareRef = useRef<LayoutId>(chosenLayout === "compare" ? DEFAULT_LAYOUT : chosenLayout);
+  const changeLayout = useCallback((next: LayoutId) => {
+    if (next !== "compare") beforeCompareRef.current = next;
+    setChosenLayout(next);
+    saveLayout(next);
+  }, []);
 
   const [connections, setConnections] = useState<SavedConnectionSummary[]>([]);
   const [tabs, setTabs] = useState<QueryTab[]>(() => [
@@ -192,12 +241,21 @@ export function App() {
     null
   );
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // The other layouts start with Object Explorer closed; its button and the palette still open it
+  const [sidebarOpen, setSidebarOpen] = useState(layout === "classic");
   const [sidebarWidth, setSidebarWidth] = useState(276);
-  const [resultsOpen, setResultsOpen] = useState(true);
+  // One bar and Command line start on the query alone
+  const [resultsOpen, setResultsOpen] = useState(layout !== "onebar" && layout !== "command");
+  /** Results first: the tab whose query is folded to one line. */
+  const [foldedTabId, setFoldedTabId] = useState<string | null>(null);
+  const [cellRuns, setCellRuns] = useState<Record<string, Record<string, CellRun>>>({});
+  const cellIdsRef = useRef<Record<string, string[]>>({});
+  const cellOrderRef = useRef(1);
+  const [comparing, setComparing] = useState(false);
   // Kept here so a column's format survives re-running the query and hiding the results pane
   const [columnFormats, setColumnFormats] = useState<Record<string, ColumnFormat>>({});
-  const [editorHeightPct, setEditorHeightPct] = useState(54);
+  const [editorHeightPct, setEditorHeightPct] = useState(layout === "docked" ? 36 : 54);
+  const [editorWidthPct, setEditorWidthPct] = useState(46);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingConnId, setEditingConnId] = useState<string | null>(null);
@@ -218,6 +276,20 @@ export function App() {
   const editorRef = useRef<QueryEditorHandle | null>(null);
   const lastRunSqlRef = useRef<string | null>(null);
   const mainSplitRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<SidebarHandle | null>(null);
+  const notebookRef = useRef<NotebookHandle | null>(null);
+  const compareRef = useRef<CompareHandle | null>(null);
+
+  const drawnLayoutRef = useRef(layout);
+  useEffect(() => {
+    if (drawnLayoutRef.current === layout) return;
+    drawnLayoutRef.current = layout;
+    setSidebarOpen(layout === "classic");
+    setResultsOpen(layout !== "onebar" && layout !== "command");
+    setFoldedTabId(null);
+    // Docked needs the height for the grid and the selected row
+    setEditorHeightPct(layout === "docked" ? 36 : 54);
+  }, [layout]);
 
   const handleDisplayChange = useCallback((next: Display) => {
     setDisplay(next);
@@ -556,6 +628,10 @@ export function App() {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
+      if (tabs.length > 1) {
+        delete cellIdsRef.current[tabId];
+        setCellRuns(({ [tabId]: _closed, ...rest }) => rest);
+      }
       setTabs((prev) => {
         if (prev.length <= 1) return prev;
         const target = prev.find((t) => t.id === tabId);
@@ -571,7 +647,7 @@ export function App() {
         return filtered;
       });
     },
-    [activeTabId, releasePinnedSessionIfOpen]
+    [activeTabId, tabs.length, releasePinnedSessionIfOpen]
   );
 
   const handleOpenSqlFile = useCallback(async () => {
@@ -612,22 +688,35 @@ export function App() {
     async (
       tab: QueryTab,
       sqlToRun: string,
-      confirmDangerousWrite: boolean
-    ) => {
-      if (!tab.connectionId) return;
+      confirmDangerousWrite: boolean,
+      /** A notebook cell shows its own result, so the tab's stays as it was. */
+      cellId?: string
+    ): Promise<boolean> => {
+      if (!tab.connectionId) return false;
       const conn = connectionsById[tab.connectionId];
       const queryId = crypto.randomUUID();
       const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
       const dbOverride = tab.databaseOverride ?? null;
 
+      const setCellRun = (run: Partial<CellRun> | null) => {
+        if (!cellId) return;
+        setCellRuns((prev) => {
+          const { [cellId]: old, ...others } = prev[tab.id] ?? {};
+          const blank: CellRun = { order: 0, sql: sqlToRun, startedAt: null, result: null, error: null };
+          return { ...prev, [tab.id]: run ? { ...others, [cellId]: { ...blank, ...old, ...run } } : others };
+        });
+      };
+
       lastRunSqlRef.current = sqlToRun;
-      setResultsOpen(true);
+      // Command line keeps the editor in view and reports the outcome in the status bar
+      if (layoutRef.current !== "command") setResultsOpen(true);
+      setCellRun({ order: cellOrderRef.current++, sql: sqlToRun, startedAt: Date.now(), result: null, error: null });
       updateTab(tab.id, (t) => ({
         ...t,
         isRunning: true,
         runningStartedAt: Date.now(),
         activeQueryId: queryId,
-        lastError: null,
+        lastError: cellId ? t.lastError : null,
       }));
 
       try {
@@ -652,7 +741,9 @@ export function App() {
             runningStartedAt: null,
             activeQueryId: null,
           }));
+          setCellRun(null);
           setPendingDanger({
+            cellId,
             tabId: tab.id,
             connectionId: tab.connectionId,
             sql: sqlToRun,
@@ -660,8 +751,14 @@ export function App() {
               res.dangerousWriteWarning ??
               "Detected UPDATE or DELETE without a WHERE clause.",
           });
-          return;
+          return false;
         }
+        const ok = !failed(res);
+        if (!ok) setResultsOpen(true);
+        if (layoutRef.current === "results") {
+          setFoldedTabId(ok && res.resultSets.length > 0 ? tab.id : null);
+        }
+        setCellRun({ startedAt: null, result: res });
 
         updateTab(tab.id, (t) => ({
           ...t,
@@ -669,8 +766,7 @@ export function App() {
           runningStartedAt: null,
           activeQueryId: null,
           openTransactionCount: res.openTransactionCount ?? 0,
-          lastResult: res,
-          lastError: null,
+          ...(cellId ? {} : { lastResult: res, lastRunSql: sqlToRun, lastError: null }),
         }));
 
         const totalRows = res.resultSets.reduce(
@@ -696,14 +792,18 @@ export function App() {
                 ? "error"
                 : "ok",
         });
+        return ok;
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
+        setResultsOpen(true);
+        setFoldedTabId(null);
+        setCellRun({ startedAt: null, error: errMsg });
         updateTab(tab.id, (t) => ({
           ...t,
           isRunning: false,
           runningStartedAt: null,
           activeQueryId: null,
-          lastError: errMsg,
+          lastError: cellId ? t.lastError : errMsg,
         }));
         pushHistory({
           id: queryId,
@@ -717,13 +817,29 @@ export function App() {
           rowCount: 0,
           status: "error",
         });
+        return false;
       }
     },
     [connectionsById, updateTab, pushHistory]
   );
 
+  const handleRunCell = useCallback(
+    async (cellId: string, sql: string): Promise<boolean> => {
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab || tab.isRunning) return false;
+      if (!tab.connectionId) {
+        askForConnection();
+        return false;
+      }
+      return runExecuteInternal(tab, sql, false, cellId);
+    },
+    [tabs, activeTabId, runExecuteInternal, askForConnection]
+  );
+
   const handleExecute = useCallback(
     async (sqlOverride?: string) => {
+      if (layoutRef.current === "compare") return compareRef.current?.run();
+      if (layoutRef.current === "notebook") return notebookRef.current?.runFocused();
       const tab = tabs.find((t) => t.id === activeTabId);
       if (!tab || tab.isRunning) return;
       if (!tab.connectionId) {
@@ -737,6 +853,10 @@ export function App() {
     },
     [tabs, activeTabId, runExecuteInternal, askForConnection]
   );
+
+  /** The selection or the whole query; in the notebook, of the cell in use. */
+  const currentSql = (tab: QueryTab) =>
+    (layoutRef.current === "notebook" ? notebookRef.current?.focusedSql() : editorRef.current?.getExecutionSql()) ?? tab.sql;
 
   const handleStreamExport = useCallback(
     async (format: "csv" | "json") => {
@@ -754,7 +874,7 @@ export function App() {
         );
         if (!outputPath) return;
 
-        const sqlToRun = editorRef.current?.getExecutionSql() ?? tab.sql;
+        const sqlToRun = currentSql(tab);
         const queryId = crypto.randomUUID();
         const conn = connectionsById[tab.connectionId];
         const readOnly = tab.readOnlyOverride ?? conn?.readOnly ?? false;
@@ -825,8 +945,7 @@ export function App() {
         return;
       }
 
-      const sqlToRun =
-        sqlOverride ?? editorRef.current?.getExecutionSql() ?? tab.sql;
+      const sqlToRun = sqlOverride ?? currentSql(tab);
       setResultsOpen(true);
       updateTab(tab.id, (t) => ({
         ...t,
@@ -861,6 +980,7 @@ export function App() {
   );
 
   const handleCancel = useCallback(async () => {
+    if (comparing) return compareRef.current?.cancel();
     const tab = tabs.find((t) => t.id === activeTabId);
     if (!tab?.isRunning || !tab.activeQueryId) return;
     try {
@@ -868,7 +988,38 @@ export function App() {
     } catch {
       // Best-effort cancellation
     }
-  }, [tabs, activeTabId]);
+  }, [tabs, activeTabId, comparing]);
+
+  /** One bar and Command line put the keyboard where it is of use. */
+  const toggleResults = useCallback(() => {
+    // At once, so a palette opened right after keeps its focus
+    flushSync(() => setResultsOpen(!resultsOpen));
+    if (resultsOpen) editorRef.current?.focus();
+  }, [resultsOpen]);
+
+  const dialogOpen =
+    paletteOpen ||
+    modalOpen ||
+    snippetsOpen ||
+    changeConnectionOpen ||
+    optionsOpen ||
+    displayOpen ||
+    shortcutsOpen ||
+    pendingDanger !== null;
+
+  // F5 runs the query wherever the keyboard is: several layouts hide the editor, and the web view would reload
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "F5" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const taken = e.defaultPrevented;
+      e.preventDefault();
+      if (taken || e.repeat || dialogOpen) return;
+      if (e.shiftKey) void handleCancel();
+      else void handleExecute();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dialogOpen, handleCancel, handleExecute]);
 
   // Global SSMS keyboard shortcuts + Editor font zoom (Ctrl+ / Ctrl- / Ctrl+0)
   useEffect(() => {
@@ -884,8 +1035,7 @@ export function App() {
           !!document.activeElement?.closest(".monaco-editor") &&
           editorRef.current?.getExecutionSql() === lastRunSqlRef.current;
         if (
-          activeTab.isRunning &&
-          activeTab.activeQueryId &&
+          (comparing || (activeTab.isRunning && activeTab.activeQueryId)) &&
           (runningSqlSelected || !hasTextSelection())
         ) {
           e.preventDefault();
@@ -911,7 +1061,7 @@ export function App() {
         handleCloseTab(activeTabId);
       } else if (key === "r") {
         e.preventDefault();
-        setResultsOpen((o) => !o);
+        toggleResults();
       } else if (key === "o") {
         e.preventDefault();
         void handleOpenSqlFile();
@@ -931,15 +1081,22 @@ export function App() {
     handleCloseTab,
     handleOpenSqlFile,
     handleSaveSqlFile,
+    comparing,
+    toggleResults,
   ]);
 
-  const startVerticalResize = (e: React.MouseEvent) => {
+  const startSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const container = mainSplitRef.current;
     if (!container) return;
 
     const onMove = (ev: MouseEvent) => {
       const rect = container.getBoundingClientRect();
+      if (layoutRef.current === "side") {
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        setEditorWidthPct(Math.max(20, Math.min(80, pct)));
+        return;
+      }
       const pct = ((ev.clientY - rect.top) / rect.height) * 100;
       setEditorHeightPct(Math.max(20, Math.min(82, pct)));
     };
@@ -977,7 +1134,77 @@ export function App() {
     ? connectionsById[pendingDanger.connectionId]
     : null;
 
-  const canRun = activeConnection !== null && !activeTab.isRunning;
+  const changeColumnFormat = (key: string, format: ColumnFormat) => setColumnFormats((prev) => ({ ...prev, [key]: format }));
+  const databases = activeConnection ? databasesByConn[activeConnection.id] ?? [] : [];
+  const toggleReadOnly = () => updateTab(activeTab.id, (t) => ({ ...t, readOnlyOverride: !effectiveReadOnly }));
+  const insertSql = (sql: string) =>
+    (layout === "notebook" ? notebookRef.current : editorRef.current)?.insertAtCursor(sql);
+
+  const folded = layout === "results" && resultsOpen && foldedTabId === activeTab.id;
+  const editQuery = () => {
+    flushSync(() => {
+      setFoldedTabId(null);
+      if (layout === "onebar") setResultsOpen(false);
+    });
+    editorRef.current?.focus();
+  };
+  /** The query is out of sight, so one line above the results says which it was. */
+  const showSummary = folded || (layout === "onebar" && resultsOpen);
+  const editorHidden = showSummary || layout === "notebook";
+  const showResults = resultsOpen && layout !== "notebook" && layout !== "compare";
+  const editorSize = !(showResults || layout === "compare")
+    ? { height: "100%", width: "100%" }
+    : layout === "side"
+      ? { width: `${editorWidthPct}%` }
+      : { height: `${layout === "compare" ? 34 : editorHeightPct}%` };
+
+  const outcome = (): { text: string; bad: boolean } | null => {
+    const res = activeTab.lastResult;
+    if (activeTab.isRunning) return { text: "Running…", bad: false };
+    if (activeTab.lastError) return { text: activeTab.lastError, bad: true };
+    if (!res) return null;
+    if (failed(res)) return { text: activeErrorMessages[0]?.text ?? res.guardReason ?? "Cancelled", bad: true };
+    const rows = res.resultSets.reduce((n, r) => n + r.rows.length, 0);
+    const what = res.resultSets.length ? `${rows.toLocaleString()} rows` : "Done";
+    return { text: `${what}, ${res.elapsedMs.toLocaleString()} ms`, bad: false };
+  };
+
+  /** What the Command line layout finds besides commands. */
+  const findings = (): Finding[] => [
+    ...(sidebarRef.current?.objects() ?? []).map((obj) => {
+      const readable = obj.objectType === "TABLE" || obj.objectType === "VIEW";
+      return {
+        id: `object-${obj.objectType}-${obj.schema}.${obj.name}`,
+        group: obj.objectType[0] + obj.objectType.slice(1).toLowerCase(),
+        label: `${obj.schema}.${obj.name}`,
+        run: () => sidebarRef.current?.open(obj),
+        insert: readable
+          ? () =>
+              void sidebarRef.current
+                ?.columnNames(obj)
+                .then((names) => insertSql(names.map((n) => `[${n.replace(/]/g, "]]")}]`).join(", ")))
+                .catch((err) => setHostNotice(err instanceof Error ? err.message : String(err)))
+          : undefined,
+      };
+    }),
+    ...history.map((h) => ({
+      id: `history-${h.id}`,
+      group: "History",
+      label: `${firstSqlLine(h.sql).slice(0, 90)} (${h.timestamp}, ${h.connectionName})`,
+      run: () => handleOpenSqlInNewTab(`History ${h.timestamp}`, h.sql),
+    })),
+  ];
+
+  const railItems = [
+    { label: "Objects", title: "Object Explorer", Icon: RAIL_ICONS.objects, on: sidebarOpen, onClick: () => setSidebarOpen((o) => !o) },
+    { label: "Open", title: "Open a .sql script (Ctrl+O)", Icon: RAIL_ICONS.open, onClick: () => void handleOpenSqlFile() },
+    { label: "Save", title: "Save this script (Ctrl+S)", Icon: RAIL_ICONS.save, onClick: () => void handleSaveSqlFile() },
+    { label: "Snippets", title: "DBA diagnostic snippets (Ctrl+K, Ctrl+X in the editor)", Icon: RAIL_ICONS.snippets, onClick: () => setSnippetsOpen(true) },
+    { label: "History", title: "Query history, kept in memory only", Icon: RAIL_ICONS.history, on: historyOpen, onClick: () => setHistoryOpen((o) => !o) },
+    { label: "Keys", title: "Keyboard shortcuts (F1)", Icon: RAIL_ICONS.keys, onClick: () => setShortcutsOpen(true) },
+  ];
+
+  const canRun = (layout === "compare" || activeConnection !== null) && !activeTab.isRunning && !comparing;
   const menus: Menu[] = [
     {
       label: "File",
@@ -1016,7 +1243,7 @@ export function App() {
           label: "Cancel Executing Query",
           accessKey: "e",
           shortcut: "Shift+F5",
-          disabled: !activeTab.activeQueryId,
+          disabled: !activeTab.activeQueryId && !comparing,
           onSelect: () => void handleCancel(),
         },
         {
@@ -1067,14 +1294,19 @@ export function App() {
       ...tabs
         .filter((t) => t.id !== activeTabId)
         .map((t) => ({ id: `tab-${t.id}`, group: "Tab", label: `Go to ${t.title}`, run: () => setActiveTabId(t.id) })),
-      { id: "read-only", group: "Query", label: on(effectiveReadOnly, "Read-Only mode"), run: () => updateTab(activeTab.id, (t) => ({ ...t, readOnlyOverride: !effectiveReadOnly })) },
+      { id: "read-only", group: "Query", label: on(effectiveReadOnly, "Read-Only mode"), run: toggleReadOnly },
       { id: "statistics", group: "Query", label: on(activeTab.includeStatistics, "Include statistics"), run: () => updateTab(activeTab.id, (t) => ({ ...t, includeStatistics: !t.includeStatistics })) },
       { id: "view-sidebar", group: "View", label: on(sidebarOpen, "Object Explorer"), run: () => setSidebarOpen((o) => !o) },
-      { id: "view-results", group: "View", label: on(resultsOpen, "Results pane"), hotkey: "Ctrl+R", run: () => setResultsOpen((o) => !o) },
+      { id: "pinned", group: "Query", label: on(activeTab.usePinnedSession, "Pinned session"), run: handleTogglePinnedSession },
+      ...(["csv", "json"] as const).map((format) => ({ id: `stream-${format}`, group: "Query", label: `Stream query to ${format.toUpperCase()}…`, disabled: !canRun || layout === "compare", run: () => void handleStreamExport(format) })),
+      ...(layout === "notebook" ? [{ id: "run-all", group: "Query", label: "Run every query in this notebook", disabled: !canRun, run: () => notebookRef.current?.runAll() }] : []),
+      ...LAYOUTS.map((l) => ({ id: `layout-${l.id}`, group: "Layout", label: on(chosenLayout === l.id, l.label), run: () => changeLayout(l.id) })),
+      { id: "view-results", group: "View", label: on(resultsOpen, "Results pane"), hotkey: "Ctrl+R", run: toggleResults },
       { id: "view-history", group: "View", label: on(historyOpen, "Query history"), run: () => setHistoryOpen((o) => !o) },
       { id: "view-stack", group: "View", label: on(stackResults, "Stack result sets"), run: toggleStackResults },
       { id: "view-inline", group: "View", label: on(inlineMessages, "Messages between results"), run: toggleInlineMessages },
       { id: "connection-new", group: "Connect", label: "New connection…", run: () => { setEditingConnId(null); setModalOpen(true); } },
+      { id: "connection-edit", group: "Connect", label: "Edit this connection…", disabled: !activeConnection, run: () => { setEditingConnId(activeTab.connectionId); setModalOpen(true); } },
       ...connections
         .filter((c) => c.id !== activeTab.connectionId)
         .map((c) => ({ id: `connection-${c.id}`, group: "Connect", label: `[${c.environment.toUpperCase()}] ${c.name}`, disabled: activeTab.isRunning, run: () => handleSelectConnection(c.id) })),
@@ -1092,83 +1324,99 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-surface-950 text-ink-100 overflow-hidden">
-      <MenuBar
-        menus={menus}
-        suspended={
-          paletteOpen ||
-          modalOpen ||
-          snippetsOpen ||
-          changeConnectionOpen ||
-          optionsOpen ||
-          displayOpen ||
-          shortcutsOpen ||
-          pendingDanger !== null
-        }
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenDisplaySettings={() => setDisplayOpen(true)}
-      />
-      <ConnectionBar
-        connections={connections}
-        activeConnection={activeConnection}
-        databases={activeConnection ? databasesByConn[activeConnection.id] ?? [] : []}
-        activeDatabase={activeDatabase}
-        loadingDatabases={
-          !!activeConnection && loadingDatabasesFor === activeConnection.id
-        }
-        effectiveReadOnly={effectiveReadOnly}
-        usePinnedSession={activeTab.usePinnedSession}
-        openTransactionCount={activeTab.openTransactionCount}
-        includeStatistics={activeTab.includeStatistics}
-        stackResults={stackResults}
-        inlineMessages={inlineMessages}
-        onToggleStackResults={toggleStackResults}
-        onToggleInlineMessages={toggleInlineMessages}
-        isRunning={activeTab.isRunning}
-        isDirty={isDirty}
-        sidebarOpen={sidebarOpen}
-        historyCount={history.length}
-        historyOpen={historyOpen}
-        theme={resolvedTheme}
-        onToggleTheme={() =>
-          handleDisplayChange({
-            ...display,
-            theme: isDarkTheme(resolvedTheme) ? "light" : "dark",
-          })
-        }
-        onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onSelectConnection={handleSelectConnection}
-        onSelectDatabase={handleSelectDatabase}
-        onNewConnection={() => {
-          setEditingConnId(null);
-          setModalOpen(true);
-        }}
-        onEditConnection={(id) => {
-          setEditingConnId(id);
-          setModalOpen(true);
-        }}
-        onClearTokenCache={() => void handleClearTokenCache()}
-        onOpenSqlFile={() => void handleOpenSqlFile()}
-        onSaveSqlFile={() => void handleSaveSqlFile()}
-        onOpenSnippets={() => setSnippetsOpen(true)}
-        onToggleHistory={() => setHistoryOpen((o) => !o)}
-        onTogglePinnedSession={handleTogglePinnedSession}
-        onToggleStatistics={() =>
-          updateTab(activeTab.id, (t) => ({
-            ...t,
-            includeStatistics: !t.includeStatistics,
-          }))
-        }
-        onToggleReadOnly={() =>
-          updateTab(activeTab.id, (t) => ({
-            ...t,
-            readOnlyOverride: !effectiveReadOnly,
-          }))
-        }
-        onEstimatedPlan={() => void handleEstimatedPlan()}
-        onStreamExport={(fmt) => void handleStreamExport(fmt)}
-        onExecute={() => void handleExecute()}
-        onCancel={() => void handleCancel()}
-      />
+      {isSlim(layout) ? (
+        <SlimBar
+          menus={menus}
+          suspended={dialogOpen}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenDisplaySettings={() => setDisplayOpen(true)}
+          connections={connections}
+          activeConnection={activeConnection}
+          databases={databases}
+          activeDatabase={activeDatabase}
+          onSelectConnection={handleSelectConnection}
+          onSelectDatabase={handleSelectDatabase}
+          tabs={tabs}
+          activeTab={activeTab}
+          onSelectTab={setActiveTabId}
+          onAddTab={handleAddTab}
+          view={layout === "onebar" ? (resultsOpen ? "results" : "query") : null}
+          onViewChange={(view) => (view === "results") !== resultsOpen && toggleResults()}
+          effectiveReadOnly={effectiveReadOnly}
+          onToggleReadOnly={toggleReadOnly}
+          onEstimatedPlan={() => void handleEstimatedPlan()}
+          onExecute={() => void handleExecute()}
+          onCancel={() => void handleCancel()}
+        />
+      ) : (
+        <>
+          <MenuBar
+            menus={menus}
+            suspended={dialogOpen}
+            onOpenPalette={() => setPaletteOpen(true)}
+            onOpenDisplaySettings={() => setDisplayOpen(true)}
+          />
+          <ConnectionBar
+            connections={connections}
+            activeConnection={activeConnection}
+            databases={databases}
+            hideFileGroup={layout === "side"}
+            comparing={layout === "compare"}
+            activeDatabase={activeDatabase}
+            loadingDatabases={
+              !!activeConnection && loadingDatabasesFor === activeConnection.id
+            }
+            effectiveReadOnly={effectiveReadOnly || layout === "compare"}
+            usePinnedSession={activeTab.usePinnedSession}
+            openTransactionCount={activeTab.openTransactionCount}
+            includeStatistics={activeTab.includeStatistics}
+            stackResults={stackResults}
+            inlineMessages={inlineMessages}
+            onToggleStackResults={toggleStackResults}
+            onToggleInlineMessages={toggleInlineMessages}
+            isRunning={activeTab.isRunning || comparing}
+            isDirty={isDirty}
+            sidebarOpen={sidebarOpen}
+            historyCount={history.length}
+            historyOpen={historyOpen}
+            theme={resolvedTheme}
+            onToggleTheme={() =>
+              handleDisplayChange({
+                ...display,
+                theme: isDarkTheme(resolvedTheme) ? "light" : "dark",
+              })
+            }
+            onToggleSidebar={() => setSidebarOpen((o) => !o)}
+            onSelectConnection={handleSelectConnection}
+            onSelectDatabase={handleSelectDatabase}
+            onNewConnection={() => {
+              setEditingConnId(null);
+              setModalOpen(true);
+            }}
+            onEditConnection={(id) => {
+              setEditingConnId(id);
+              setModalOpen(true);
+            }}
+            onClearTokenCache={() => void handleClearTokenCache()}
+            onOpenSqlFile={() => void handleOpenSqlFile()}
+            onSaveSqlFile={() => void handleSaveSqlFile()}
+            onOpenSnippets={() => setSnippetsOpen(true)}
+            onToggleHistory={() => setHistoryOpen((o) => !o)}
+            onTogglePinnedSession={handleTogglePinnedSession}
+            onToggleStatistics={() =>
+              updateTab(activeTab.id, (t) => ({
+                ...t,
+                includeStatistics: !t.includeStatistics,
+              }))
+            }
+            onToggleReadOnly={toggleReadOnly}
+            onEstimatedPlan={() => void handleEstimatedPlan()}
+            onStreamExport={(fmt) => void handleStreamExport(fmt)}
+            onExecute={() => void handleExecute()}
+            onCancel={() => void handleCancel()}
+          />
+        </>
+      )}
 
       {hostNotice && (
         <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-[11px] flex items-center justify-between shrink-0">
@@ -1184,45 +1432,63 @@ export function App() {
       )}
 
       {/* Workspace Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {sidebarOpen && (
-          <>
-            <div style={{ width: `${sidebarWidth}px` }} className="shrink-0 h-full">
-              <Sidebar
-                connections={connections}
-                activeConnection={activeConnection}
-                activeDatabase={activeTab.databaseOverride}
-                onSelectConnection={handleSelectConnection}
-                onNewConnection={() => {
-                  setEditingConnId(null);
-                  setModalOpen(true);
-                }}
-                onEditConnection={(id) => {
-                  setEditingConnId(id);
-                  setModalOpen(true);
-                }}
-                onDeleteConnection={(id) => void handleDeleteConnection(id)}
-                onInsertSql={(snippet) => editorRef.current?.insertAtCursor(snippet)}
-                onOpenSqlInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
-              />
-            </div>
-            <div
-              onMouseDown={startHorizontalResize}
-              className="pane-resizer-x shrink-0"
-              title="Drag to resize Object Explorer"
-            />
-          </>
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+        {layout === "side" && <SideRail items={railItems} />}
+        {/* Hidden rather than removed: it also feeds the editor's completion and the palette. A slim window has no
+            room beside it, so there it covers the query. */}
+        <div
+          hidden={!sidebarOpen}
+          style={{ width: `${sidebarWidth}px` }}
+          className={`shrink-0 h-full max-w-[85vw] ${isSlim(layout) ? "absolute left-0 top-0 z-20 shadow-2xl" : ""}`}
+        >
+          <Sidebar
+            ref={sidebarRef}
+            loadEverySchema={layout === "command"}
+            connections={connections}
+            activeConnection={activeConnection}
+            activeDatabase={activeTab.databaseOverride}
+            onSelectConnection={handleSelectConnection}
+            onNewConnection={() => {
+              setEditingConnId(null);
+              setModalOpen(true);
+            }}
+            onEditConnection={(id) => {
+              setEditingConnId(id);
+              setModalOpen(true);
+            }}
+            onDeleteConnection={(id) => void handleDeleteConnection(id)}
+            onInsertSql={insertSql}
+            onOpenSqlInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
+          />
+        </div>
+        {sidebarOpen && isSlim(layout) && (
+          <button type="button" aria-label="Close Object Explorer" className="absolute inset-0 z-10 bg-black/40" onClick={() => setSidebarOpen(false)} />
+        )}
+        {sidebarOpen && !isSlim(layout) && (
+          <div
+            onMouseDown={startHorizontalResize}
+            className="pane-resizer-x shrink-0"
+            title="Drag to resize Object Explorer"
+          />
         )}
 
-        {/* Right Split: Query Editor (top) + Results Pane (bottom, toggleable via Ctrl+R) */}
+        {/* Query and results: one above the other, or beside each other. The editor stays mounted in every layout, so
+            its undo history and cursor survive a change. */}
         <main
           ref={mainSplitRef}
-          className="flex-1 min-w-0 h-full flex flex-col overflow-hidden"
+          className={`flex-1 min-w-0 h-full flex overflow-hidden ${layout === "side" ? "flex-row" : "flex-col"}`}
         >
-          <div
-            style={{ height: resultsOpen ? `${editorHeightPct}%` : "100%" }}
-            className="min-h-0 shrink-0"
-          >
+          {folded && (
+            <TabStrip tabs={tabs} activeTabId={activeTab.id} connectionsById={connectionsById} onSelect={setActiveTabId} onAdd={handleAddTab} onClose={handleCloseTab} />
+          )}
+          {showSummary && (
+            <QuerySummary
+              sql={activeTab.lastRunSql ?? activeTab.sql}
+              note={activeTab.lastResult && !activeTab.isRunning ? `ran in ${activeTab.lastResult.elapsedMs.toLocaleString()} ms` : ""}
+              onEdit={editQuery}
+            />
+          )}
+          <div style={editorSize} hidden={editorHidden} className="min-h-0 min-w-0 shrink-0">
             <QueryEditor
               ref={editorRef}
               tabs={tabs}
@@ -1242,7 +1508,9 @@ export function App() {
                 void handleEstimatedPlan(sqlOverride)
               }
               onCancel={() => void handleCancel()}
-              onToggleResults={() => setResultsOpen((o) => !o)}
+              onToggleResults={toggleResults}
+              hideTabs={isSlim(layout)}
+              detached={layout === "notebook"}
               onOpenSqlFile={() => void handleOpenSqlFile()}
               onSaveSqlFile={() => void handleSaveSqlFile()}
               onOpenSnippets={() => setSnippetsOpen(true)}
@@ -1251,15 +1519,57 @@ export function App() {
             />
           </div>
 
-          {resultsOpen && (
+          {layout === "notebook" && (
             <>
-              <div
-                onMouseDown={startVerticalResize}
-                className="pane-resizer-y shrink-0"
-                title="Drag to resize Editor / Results panes"
-              />
+              <TabStrip tabs={tabs} activeTabId={activeTab.id} connectionsById={connectionsById} onSelect={setActiveTabId} onAdd={handleAddTab} onClose={handleCloseTab} />
               <div className="flex-1 min-h-0">
+                <NotebookView
+                  key={activeTab.id}
+                  ref={notebookRef}
+                  tab={activeTab}
+                  ids={(cellIdsRef.current[activeTab.id] ??= [])}
+                  runs={cellRuns[activeTab.id] ?? {}}
+                  theme={resolvedTheme}
+                  fontSize={editorFontSize}
+                  stackResults={stackResults}
+                  inlineMessages={inlineMessages}
+                  columnFormats={columnFormats}
+                  onColumnFormatChange={changeColumnFormat}
+                  onChangeSql={(sql) => updateTab(activeTab.id, (t) => ({ ...t, sql }))}
+                  onRun={handleRunCell}
+                  onEstimatedPlan={(sql) => void handleEstimatedPlan(sql)}
+                />
+              </div>
+            </>
+          )}
+
+          {layout === "compare" && (
+            <div className="flex-1 min-h-0 border-t border-border-subtle">
+              <CompareView
+                ref={compareRef}
+                connections={connections}
+                activeConnectionId={activeTab.connectionId}
+                commandTimeoutSeconds={activeTab.commandTimeoutSeconds}
+                getSql={() => editorRef.current?.getExecutionSql() ?? activeTab.sql}
+                onRunningChange={setComparing}
+                onHistory={pushHistory}
+                onExit={() => changeLayout(beforeCompareRef.current)}
+              />
+            </div>
+          )}
+
+          {showResults && (
+            <>
+              {!showSummary && (
+                <div
+                  onMouseDown={startSplitResize}
+                  className={`${layout === "side" ? "pane-resizer-x" : "pane-resizer-y"} shrink-0`}
+                  title="Drag to resize Editor / Results panes"
+                />
+              )}
+              <div className="flex-1 min-h-0 min-w-0">
                 <ResultsPane
+                  detail={layout === "results" ? "column" : layout === "docked" ? "record" : null}
                   isRunning={activeTab.isRunning}
                   runningStartedAt={activeTab.runningStartedAt}
                   result={activeTab.lastResult}
@@ -1269,9 +1579,7 @@ export function App() {
                   stackResults={stackResults}
                   inlineMessages={inlineMessages}
                   columnFormats={columnFormats}
-                  onColumnFormatChange={(key, format) =>
-                    setColumnFormats((prev) => ({ ...prev, [key]: format }))
-                  }
+                  onColumnFormatChange={changeColumnFormat}
                   onJumpToLine={(ln) => editorRef.current?.revealLine(ln)}
                 />
               </div>
@@ -1295,10 +1603,15 @@ export function App() {
               Pinned Session
             </span>
           )}
-          {!resultsOpen && (
+          {layout === "command" && outcome() && (
+            <span role="status" className={`truncate ${outcome()!.bad ? "text-red-300" : "text-ink-200"}`}>
+              {outcome()!.text}
+            </span>
+          )}
+          {!resultsOpen && layout !== "notebook" && layout !== "compare" && (
             <button
               type="button"
-              onClick={() => setResultsOpen(true)}
+              onClick={toggleResults}
               className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 shrink-0"
             >
               <PanelBottomOpen className="w-3 h-3" />
@@ -1388,7 +1701,7 @@ export function App() {
       <SnippetPalette
         open={snippetsOpen}
         onClose={() => setSnippetsOpen(false)}
-        onInsertAtCursor={(sql) => editorRef.current?.insertAtCursor(sql)}
+        onInsertAtCursor={insertSql}
         onOpenInNewTab={(title, sql) => handleOpenSqlInNewTab(title, sql)}
       />
 
@@ -1411,6 +1724,8 @@ export function App() {
 
       {optionsOpen && (
         <OptionsDialog
+          layout={chosenLayout}
+          onLayoutChange={changeLayout}
           theme={display.theme}
           onThemeChange={(theme: ThemeId) => handleDisplayChange({ ...display, theme })}
           fontSize={editorFontSize}
@@ -1437,7 +1752,12 @@ export function App() {
         />
       )}
 
-      {paletteOpen && <CommandPalette commands={commands()} onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen &&
+        (layout === "command" ? (
+          <FinderPalette findings={findings()} commands={commands()} onClose={() => setPaletteOpen(false)} />
+        ) : (
+          <CommandPalette commands={commands()} onClose={() => setPaletteOpen(false)} />
+        ))}
 
       {shortcutsOpen && (
         <ShortcutsDialog
@@ -1497,7 +1817,7 @@ export function App() {
                     setPendingDanger(null);
                     const tab = tabs.find((t) => t.id === pending.tabId);
                     if (tab) {
-                      void runExecuteInternal(tab, pending.sql, true);
+                      void runExecuteInternal(tab, pending.sql, true, pending.cellId);
                     }
                   }}
                   className="h-8 px-3.5 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-colors"

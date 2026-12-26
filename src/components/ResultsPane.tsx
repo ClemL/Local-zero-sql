@@ -52,6 +52,7 @@ import {
 import { hasTextSelection } from "../lib/textSelection";
 import { ColumnFormatPopover } from "./ColumnFormatPopover";
 import { MessageList } from "./MessageList";
+import { ColumnDetail, RecordDetail, type ColumnAggregates } from "./ResultsDetail";
 import type {
   EstimatedPlanResult,
   ExecuteQueryResult,
@@ -73,6 +74,8 @@ interface ResultsPaneProps {
   stackResults: boolean;
   /** Show messages between the result sets, where the server sent them. */
   inlineMessages: boolean;
+  /** A panel for the selected column (beside the grid) or the selected row (below it). */
+  detail?: "column" | "record" | null;
 }
 
 /** A rectangle of cells, from where the drag started to where it is now (visible row and column indexes). */
@@ -98,18 +101,6 @@ interface SelectedCellInfo {
   dataTypeName: string;
   rowNum: number;
   value: CellValue;
-}
-
-interface ColumnAggregates {
-  colName: string;
-  scopeLabel: string;
-  count: number;
-  nonNull: number;
-  distinct: number;
-  sum: number | null;
-  avg: number | null;
-  min: number | null;
-  max: number | null;
 }
 
 const ROW_HEIGHT = 28;
@@ -211,7 +202,20 @@ function computeColumnAggregates(
   };
 }
 
+// Keyed by name and type, so a format survives re-running the query; the counter separates duplicate names
+function formatKeysOf(resultSet: ResultSetPayload, index: number, formatScope: string): string[] {
+  const seen = new Map<string, number>();
+  return resultSet.columns.map((col) => {
+    const base = `${formatScope}|rs_${index}|${col.name}|${col.dataTypeName}`;
+    const nth = seen.get(base) ?? 0;
+    seen.set(base, nth + 1);
+    return `${base}|${nth}`;
+  });
+}
+
 interface VirtualGridProps {
+  /** A row chosen outside the grid, to scroll into view. */
+  revealRow: number | null;
   /** Position in the result, to tell stacked grids apart. */
   index: number;
   resultSet: ResultSetPayload;
@@ -235,6 +239,7 @@ interface VirtualGridProps {
 }
 
 function VirtualResultGrid({
+  revealRow,
   index,
   resultSet,
   stacked,
@@ -253,16 +258,10 @@ function VirtualResultGrid({
   columnFormats,
   onColumnFormatChange,
 }: VirtualGridProps) {
-  // Keyed by name and type, so a format survives re-running the query; the counter separates duplicate names
-  const formatKeys = useMemo(() => {
-    const seen = new Map<string, number>();
-    return resultSet.columns.map((col) => {
-      const base = `${formatScope}|rs_${index}|${col.name}|${col.dataTypeName}`;
-      const nth = seen.get(base) ?? 0;
-      seen.set(base, nth + 1);
-      return `${base}|${nth}`;
-    });
-  }, [resultSet, index, formatScope]);
+  const formatKeys = useMemo(
+    () => formatKeysOf(resultSet, index, formatScope),
+    [resultSet, index, formatScope]
+  );
 
   const formats = useMemo(
     () =>
@@ -445,6 +444,10 @@ function VirtualResultGrid({
     estimateSize: () => ROW_HEIGHT,
     overscan: 16,
   });
+
+  useEffect(() => {
+    if (revealRow !== null) rowVirtualizer.scrollToIndex(revealRow);
+  }, [revealRow, rowVirtualizer]);
 
   const virtualRows = rowVirtualizer.getVirtualItems();
   const selection = cellRange ? rangeBounds(cellRange) : null;
@@ -685,6 +688,7 @@ export function ResultsPane({
   onColumnFormatChange,
   stackResults,
   inlineMessages,
+  detail = null,
 }: ResultsPaneProps) {
   // "rs_0" is a result set: the open tab, or the grid last clicked when they are stacked
   const [activeView, setActiveView] = useState<string>("messages");
@@ -698,6 +702,7 @@ export function ResultsPane({
   const lastClickedRowRef = useRef<number | null>(null);
   // Selecting rows clears the range and selecting cells replaces the rows as what gets copied
   const [cellRange, setCellRange] = useState<CellRange | null>(null);
+  const [revealRow, setRevealRow] = useState<number | null>(null);
 
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -736,6 +741,7 @@ export function ResultsPane({
 
   useEffect(() => {
     clearSelection();
+    setRevealRow(null);
     setInspectedCell(null);
     setGridFilter("");
     // Let go of the rows of result sets the new result does not have
@@ -824,7 +830,7 @@ export function ResultsPane({
   // Client-side instant column aggregates (selected rows if any, otherwise all visible rows)
   const columnAggregates = useMemo<ColumnAggregates | null>(() => {
     if (!activeResultSet || visibleRows.length === 0) return null;
-    if (!selectedCell && selectedRowIndices.size === 0) return null;
+    if (detail !== "column" && !selectedCell && selectedRowIndices.size === 0) return null;
     const colIdx = selectedCell?.colIndex ?? 0;
     const colMeta = activeResultSet.columns[colIdx];
     if (!colMeta) return null;
@@ -834,7 +840,35 @@ export function ResultsPane({
         ? `${selectedRowIndices.size} sel`
         : "column";
     return computeColumnAggregates(targetRows, colIdx, colMeta.name, scope);
-  }, [activeResultSet, visibleRows, selectedCell, selectedRowIndices, getTargetRows]);
+  }, [activeResultSet, visibleRows, selectedCell, selectedRowIndices, getTargetRows, detail]);
+
+  const detailKeys = useMemo(
+    () => (detail && activeResultSet ? formatKeysOf(activeResultSet, activeIndex, formatScope) : []),
+    [detail, activeResultSet, activeIndex, formatScope]
+  );
+  const detailFormats =
+    detail && activeResultSet
+      ? activeResultSet.columns.map((c, i) => columnFormats[detailKeys[i]] ?? defaultFormatFor(c.dataTypeName))
+      : [];
+  const detailColumn = selectedCell?.colIndex ?? 0;
+  const detailRow = Math.min(
+    cellRange?.row ?? selectedRowIndices.values().next().value ?? 0,
+    Math.max(0, visibleRows.length - 1)
+  );
+
+  const cellInfo = (row: number, col: number): SelectedCellInfo | null => {
+    const column = activeResultSet?.columns[col];
+    if (!column) return null;
+    return { colIndex: col, colName: column.name, dataTypeName: column.dataTypeName, rowNum: row + 1, value: visibleRows[row]?.[col] ?? null };
+  };
+
+  const goToRow = (row: number) => {
+    const col = cellRange?.col ?? 0;
+    setSelectedRowIndices(new Set());
+    setCellRange({ anchorRow: row, anchorCol: col, row, col });
+    setSelectedCell(cellInfo(row, col));
+    setRevealRow(row);
+  };
 
   const handleCopyTsvWithHeaders = useCallback(async () => {
     if (!activeResultSet) return;
@@ -996,8 +1030,9 @@ export function ResultsPane({
       }}
       className="h-full flex flex-col bg-surface-950 border-t border-border-subtle overflow-hidden focus:outline-none"
     >
-      {/* Results Tab Header */}
-      <div className="h-9 px-2 bg-surface-900 border-b border-border-subtle flex items-center justify-between gap-2 shrink-0 select-none">
+      {/* Results Tab Header. It drops labels by its own width: several layouts give it part of the window. The
+          container is this bar and not the pane, whose cell inspector is placed against the window. */}
+      <div className="@container h-9 px-2 bg-surface-900 border-b border-border-subtle flex items-center justify-between gap-2 shrink-0 select-none">
         <div className="flex items-center gap-1 overflow-x-auto">
           {isStacked && result && (
             <button
@@ -1091,7 +1126,7 @@ export function ResultsPane({
                 </span>
               )}
 
-              <div className="relative hidden md:block">
+              <div className="relative hidden @2xl:block">
                 <Search className="w-3 h-3 text-ink-400 absolute left-2 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -1109,7 +1144,7 @@ export function ResultsPane({
                 className="h-6 px-2 inline-flex items-center gap-1 rounded bg-surface-850 hover:bg-surface-750 border border-border-subtle text-[11px] text-ink-200 transition-colors"
               >
                 <Copy className="w-3 h-3 text-sky-400" />
-                <span className="hidden lg:inline">TSV</span>
+                <span className="hidden @4xl:inline">TSV</span>
               </button>
 
               <button
@@ -1119,7 +1154,7 @@ export function ResultsPane({
                 className="h-6 px-2 inline-flex items-center gap-1 rounded bg-surface-850 hover:bg-surface-750 border border-border-subtle text-[11px] text-ink-200 transition-colors"
               >
                 <ListFilter className="w-3 h-3 text-teal-400" />
-                <span className="hidden xl:inline">IN (...)</span>
+                <span className="hidden @5xl:inline">IN (...)</span>
               </button>
 
               <button
@@ -1214,40 +1249,61 @@ export function ResultsPane({
         </div>
       ) : activeResultSet ? (
         <>
-          <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-            {(isStacked || activeIndex === 0) && renderInlineMessages(0)}
-            {result?.resultSets.map((rs, idx) => {
-              const isActive = idx === activeIndex;
-              if (!isStacked && !isActive) return null;
-              return (
-                <Fragment key={idx}>
-                  <VirtualResultGrid
-                    index={idx}
-                    resultSet={rs}
-                    stacked={isStacked}
-                    highlighted={isActive}
-                    onFocus={focusResultSet}
-                    globalFilter={gridFilter}
-                    selectedRowIndices={isActive ? selectedRowIndices : NO_SELECTED_ROWS}
-                    onRowGutterClick={handleRowGutterClick}
-                    onToggleSelectAll={handleToggleSelectAll}
-                    onVisibleRowsChange={handleVisibleRowsChange}
-                    onSelectCell={setSelectedCell}
-                    onInspectCell={setInspectedCell}
-                    cellRange={isActive ? cellRange : null}
-                    onCellRangeChange={setCellRange}
-                    formatScope={formatScope}
-                    columnFormats={columnFormats}
-                    onColumnFormatChange={onColumnFormatChange}
-                  />
-                  {renderInlineMessages(idx + 1)}
-                </Fragment>
-              );
-            })}
+          <div className="flex-1 min-h-0 flex">
+            <div className="flex-1 min-w-0 flex flex-col overflow-y-auto">
+              {(isStacked || activeIndex === 0) && renderInlineMessages(0)}
+              {result?.resultSets.map((rs, idx) => {
+                const isActive = idx === activeIndex;
+                if (!isStacked && !isActive) return null;
+                return (
+                  <Fragment key={idx}>
+                    <VirtualResultGrid
+                      revealRow={isActive ? revealRow : null}
+                      index={idx}
+                      resultSet={rs}
+                      stacked={isStacked}
+                      highlighted={isActive}
+                      onFocus={focusResultSet}
+                      globalFilter={gridFilter}
+                      selectedRowIndices={isActive ? selectedRowIndices : NO_SELECTED_ROWS}
+                      onRowGutterClick={handleRowGutterClick}
+                      onToggleSelectAll={handleToggleSelectAll}
+                      onVisibleRowsChange={handleVisibleRowsChange}
+                      onSelectCell={setSelectedCell}
+                      onInspectCell={setInspectedCell}
+                      cellRange={isActive ? cellRange : null}
+                      onCellRangeChange={setCellRange}
+                      formatScope={formatScope}
+                      columnFormats={columnFormats}
+                      onColumnFormatChange={onColumnFormatChange}
+                    />
+                    {renderInlineMessages(idx + 1)}
+                  </Fragment>
+                );
+              })}
+            </div>
+            {detail === "column" && columnAggregates && activeResultSet.columns[detailColumn] && (
+              <ColumnDetail
+                column={activeResultSet.columns[detailColumn]}
+                stats={columnAggregates}
+                format={detailFormats[detailColumn]}
+                onFormatChange={(next) => onColumnFormatChange(detailKeys[detailColumn], next)}
+              />
+            )}
           </div>
+          {detail === "record" && (
+            <RecordDetail
+              columns={activeResultSet.columns}
+              formats={detailFormats}
+              rows={visibleRows}
+              index={detailRow}
+              onIndexChange={goToRow}
+              onInspect={(col) => setInspectedCell(cellInfo(detailRow, col))}
+            />
+          )}
 
           {/* Instant Selection Aggregates + Cell Inspector Footer */}
-          {(selectedCell || columnAggregates) && (
+          {detail !== "record" && (selectedCell || (columnAggregates && !detail)) && (
             <div className="min-h-7 px-3 py-1 bg-surface-900 border-t border-border-subtle flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] shrink-0">
               {/* Left: Selected cell preview */}
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1304,7 +1360,7 @@ export function ResultsPane({
               </div>
 
               {/* Right: Instant Client-Side Column / Selection Aggregates */}
-              {columnAggregates && (
+              {columnAggregates && !detail && (
                 <div className="flex items-center gap-2.5 font-mono text-[10.5px] text-ink-300 shrink-0">
                   <span className="inline-flex items-center gap-1 text-ink-400 font-sans">
                     <Sigma className="w-3 h-3 text-sky-400" />
