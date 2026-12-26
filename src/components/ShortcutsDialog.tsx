@@ -34,6 +34,7 @@ export function ShortcutsDialog({ items, onClose }: ShortcutsDialogProps) {
   }, []);
 
   const sections = shortcutGroups([
+    { group: "Everywhere", label: "Command palette", hotkey: "Ctrl+K, Ctrl+Shift+P or / (Ctrl+Shift+P in the editor)" },
     { group: "Everywhere", label: "Keyboard shortcuts (this list)", hotkey: allKeysLabel(STANDARD.help.keys) },
     { group: "Everywhere", label: "Close a dialog or menu", hotkey: "Esc" },
     ...items,
@@ -83,7 +84,7 @@ export function ShortcutsDialog({ items, onClose }: ShortcutsDialogProps) {
                   <div key={`${item.group}:${item.label}`}>
                     <dt>{item.label}</dt>
                     <dd>
-                      <kbd className="lzs-kbd">{item.hotkey}</kbd>
+                      <kbd >{item.hotkey}</kbd>
                     </dd>
                   </div>
                 ))}

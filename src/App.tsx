@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, PanelBottomOpen } from "lucide-react";
+import { CommandPalette } from "./components/CommandPalette";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { HistoryDrawer } from "./components/HistoryDrawer";
 import { QueryEditor, type QueryEditorHandle } from "./components/QueryEditor";
 import { ResultsPane } from "./components/ResultsPane";
 import { Sidebar } from "./components/Sidebar";
-import { SnippetPalette } from "./components/SnippetPalette";
+import { DBA_SNIPPETS, SnippetPalette } from "./components/SnippetPalette";
 import {
   openSqlScriptFromDisk,
   pickStreamingExportPath,
@@ -33,6 +34,11 @@ import { MenuBar, type Menu } from "./components/MenuBar";
 import { OptionsDialog } from "./components/OptionsDialog";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import {
+  BUTTON_SIZES,
+  DENSITIES,
+  HEADERS,
+  TEXT_SIZES,
+  THEMES,
   applyDisplay,
   isDarkTheme,
   loadDisplay,
@@ -42,7 +48,8 @@ import {
   type ShownTheme,
   type ThemeId,
 } from "./lib/display";
-import { STANDARD, listenForHotkeys, type Binding, type ShortcutItem } from "./lib/hotkeys";
+import type { Command } from "./lib/commands";
+import { STANDARD, allKeysLabel, listenForHotkeys, type Binding, type ShortcutItem } from "./lib/hotkeys";
 import { hasTextSelection } from "./lib/textSelection";
 import type { ColumnFormat } from "./lib/cellFormat";
 import type {
@@ -56,7 +63,10 @@ import type {
 const MAX_HISTORY_ENTRIES = 200;
 const FONT_SIZE_STORAGE_KEY = "localzerosql.editorFontSize";
 
-const HELP_BINDINGS: readonly Binding<"help">[] = [{ action: "help", ...STANDARD.help }];
+const KEYS: readonly Binding<"palette" | "help">[] = [
+  { action: "palette", ...STANDARD.palette },
+  { action: "help", ...STANDARD.help },
+];
 
 const SHORTCUT_ITEMS: readonly ShortcutItem[] = [
   { group: "Everywhere", label: "File menu (O Open, S Save, A Save As)", hotkey: "Alt+F" },
@@ -65,7 +75,7 @@ const SHORTCUT_ITEMS: readonly ShortcutItem[] = [
   { group: "Query", label: "Execute query or selection", hotkey: "F5 or Ctrl+Enter" },
   { group: "Query", label: "Cancel executing query", hotkey: "Shift+F5 or Ctrl+C" },
   { group: "Query", label: "Display estimated execution plan", hotkey: "Ctrl+L" },
-  { group: "Query", label: "DBA diagnostic snippet palette", hotkey: "Ctrl+Shift+P" },
+  { group: "Query", label: "DBA diagnostic snippets, in the editor", hotkey: "Ctrl+K, Ctrl+X" },
   { group: "Files & tabs", label: "Open local .sql script", hotkey: "Ctrl+O" },
   { group: "Files & tabs", label: "Save .sql script", hotkey: "Ctrl+S" },
   { group: "Files & tabs", label: "New query tab", hotkey: "Ctrl+N" },
@@ -80,7 +90,7 @@ const SHORTCUT_ITEMS: readonly ShortcutItem[] = [
 
 const INITIAL_SQL = `-- LocalZeroSQL (Zero-Egress T-SQL Client)
 -- F5 / Ctrl+Enter: Execute   | Shift+F5: Cancel    | Ctrl+L: Estimated Plan
--- Ctrl+R: Toggle Results     | Ctrl+O / S: Files   | Ctrl+Shift+P: DBA Snippets
+-- Ctrl+R: Toggle Results     | Ctrl+O / S: Files   | Ctrl+Shift+P: Commands
 SELECT
     @@SERVERNAME AS ServerName,
     DB_NAME() AS CurrentDatabase,
@@ -196,6 +206,7 @@ export function App() {
   const [changeConnectionOpen, setChangeConnectionOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [history, setHistory] = useState<QueryHistoryEntry[]>([]);
   const [pendingDanger, setPendingDanger] =
@@ -223,12 +234,13 @@ export function App() {
     });
   }, [display]);
 
-  // Shared ? and F1 Keyboard shortcuts listener (respects text inputs, Monaco, and dialogs)
+  // Shared command palette and Keyboard shortcuts keys (respects text inputs, Monaco, and dialogs)
   useEffect(() => {
     return listenForHotkeys(
-      () => HELP_BINDINGS,
+      () => KEYS,
       (action) => {
-        if (action === "help") setShortcutsOpen(true);
+        if (action === "palette") setPaletteOpen(true);
+        else setShortcutsOpen(true);
       }
     );
   }, []);
@@ -882,11 +894,6 @@ export function App() {
         return;
       }
 
-      if (e.shiftKey && key === "p") {
-        e.preventDefault();
-        setSnippetsOpen((o) => !o);
-        return;
-      }
       if (key === "=" || key === "+") {
         e.preventDefault();
         setEditorFontSize((s) => Math.min(MAX_FONT_SIZE, s + 1));
@@ -1040,11 +1047,55 @@ export function App() {
     },
   ];
 
+  /** Everything the palette runs: the menus' own items first, then what the bars and dialogs do. */
+  const commands = (): Command[] => {
+    const on = (current: boolean, label: string) => (current ? `${label} (on)` : label);
+    const show = (next: Partial<Display>) => handleDisplayChange({ ...display, ...next });
+    return [
+      ...menus.flatMap((menu) =>
+        menu.items.map((item) => ({
+          id: `${menu.label}-${item.accessKey}`,
+          group: menu.label,
+          label: item.label.replace("...", "…"),
+          hotkey: item.shortcut,
+          disabled: item.disabled,
+          run: item.onSelect,
+        }))
+      ),
+      { id: "tab-new", group: "Tab", label: "New query tab", hotkey: "Ctrl+N", run: handleAddTab },
+      { id: "tab-close", group: "Tab", label: "Close this tab", hotkey: "Ctrl+W", disabled: tabs.length < 2, run: () => handleCloseTab(activeTabId) },
+      ...tabs
+        .filter((t) => t.id !== activeTabId)
+        .map((t) => ({ id: `tab-${t.id}`, group: "Tab", label: `Go to ${t.title}`, run: () => setActiveTabId(t.id) })),
+      { id: "read-only", group: "Query", label: on(effectiveReadOnly, "Read-Only mode"), run: () => updateTab(activeTab.id, (t) => ({ ...t, readOnlyOverride: !effectiveReadOnly })) },
+      { id: "statistics", group: "Query", label: on(activeTab.includeStatistics, "Include statistics"), run: () => updateTab(activeTab.id, (t) => ({ ...t, includeStatistics: !t.includeStatistics })) },
+      { id: "view-sidebar", group: "View", label: on(sidebarOpen, "Object Explorer"), run: () => setSidebarOpen((o) => !o) },
+      { id: "view-results", group: "View", label: on(resultsOpen, "Results pane"), hotkey: "Ctrl+R", run: () => setResultsOpen((o) => !o) },
+      { id: "view-history", group: "View", label: on(historyOpen, "Query history"), run: () => setHistoryOpen((o) => !o) },
+      { id: "view-stack", group: "View", label: on(stackResults, "Stack result sets"), run: toggleStackResults },
+      { id: "view-inline", group: "View", label: on(inlineMessages, "Messages between results"), run: toggleInlineMessages },
+      { id: "connection-new", group: "Connect", label: "New connection…", run: () => { setEditingConnId(null); setModalOpen(true); } },
+      ...connections
+        .filter((c) => c.id !== activeTab.connectionId)
+        .map((c) => ({ id: `connection-${c.id}`, group: "Connect", label: `[${c.environment.toUpperCase()}] ${c.name}`, disabled: activeTab.isRunning, run: () => handleSelectConnection(c.id) })),
+      { id: "snippets", group: "Snippet", label: "Browse the DBA snippets…", hotkey: "Ctrl+K, Ctrl+X", run: () => setSnippetsOpen(true) },
+      ...DBA_SNIPPETS.map((s) => ({ id: `snippet-${s.id}`, group: "Snippet", label: s.title, run: () => handleOpenSqlInNewTab(s.title, s.sql) })),
+      ...THEMES.map((t) => ({ id: `theme-${t.id}`, group: "Theme", label: on(display.theme === t.id, t.label), run: () => show({ theme: t.id }) })),
+      ...HEADERS.map((h) => ({ id: `header-${h.id}`, group: "Header", label: on(display.header === h.id, h.label), run: () => show({ header: h.id }) })),
+      ...DENSITIES.map((d) => ({ id: `density-${d.id}`, group: "Density", label: on(display.density === d.id, d.label), run: () => show({ density: d.id }) })),
+      ...TEXT_SIZES.map((z) => ({ id: `text-${z.id}`, group: "Text size", label: on(display.text === z.id, z.label), run: () => show({ text: z.id }) })),
+      ...BUTTON_SIZES.map((b) => ({ id: `buttons-${b.id}`, group: "Buttons", label: on(display.buttons === b.id, b.label), run: () => show({ buttons: b.id }) })),
+      { id: "display", group: "Help", label: "Display settings…", run: () => setDisplayOpen(true) },
+      { id: "shortcuts", group: "Help", label: "Keyboard shortcuts…", hotkey: allKeysLabel(STANDARD.help.keys), run: () => setShortcutsOpen(true) },
+    ];
+  };
+
   return (
     <div className="h-screen w-screen flex flex-col bg-surface-950 text-ink-100 overflow-hidden">
       <MenuBar
         menus={menus}
         suspended={
+          paletteOpen ||
           modalOpen ||
           snippetsOpen ||
           changeConnectionOpen ||
@@ -1053,6 +1104,7 @@ export function App() {
           shortcutsOpen ||
           pendingDanger !== null
         }
+        onOpenPalette={() => setPaletteOpen(true)}
         onOpenDisplaySettings={() => setDisplayOpen(true)}
       />
       <ConnectionBar
@@ -1194,6 +1246,7 @@ export function App() {
               onOpenSqlFile={() => void handleOpenSqlFile()}
               onSaveSqlFile={() => void handleSaveSqlFile()}
               onOpenSnippets={() => setSnippetsOpen(true)}
+              onOpenPalette={() => setPaletteOpen(true)}
               onOpenShortcuts={() => setShortcutsOpen(true)}
             />
           </div>
@@ -1383,6 +1436,8 @@ export function App() {
           onClose={() => setDisplayOpen(false)}
         />
       )}
+
+      {paletteOpen && <CommandPalette commands={commands()} onClose={() => setPaletteOpen(false)} />}
 
       {shortcutsOpen && (
         <ShortcutsDialog

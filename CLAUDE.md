@@ -39,7 +39,7 @@ no web fonts.
 public/          boot.js (applies saved display settings before first paint)
 src/             App, main, index.css, palette.css (shared colours), monacoSetup, types
 src/components/  MenuBar, ConnectionBar, Sidebar, QueryEditor, ResultsPane, DisplaySettingsDialog, ShortcutsDialog,
-                 OptionsDialog, ConnectionModal, ChangeConnectionDialog, SnippetPalette, HistoryDrawer, Dialog…
+                 OptionsDialog, ConnectionModal, ChangeConnectionDialog, SnippetPalette, HistoryDrawer, CommandPalette, Dialog…
 src/lib/         ipc (Tauri invoke), display, hotkeys (shared), export, cellFormat, schemaCache, textSelection
 src-tauri/       Tauri 2 Rust host (lib.rs, sidecar.rs, credentials.rs, tauri.conf.json, capabilities/default.json)
 sidecar/         .NET 10 engine (Program, SqlService, SchemaService, ReadOnlyGuard, EntraTokenCache) + MSTest suite
@@ -62,14 +62,17 @@ README's "Repository Layout" section names the major files and build commands.
 * **Query history stays in memory only** (`App.tsx`), capped at 200 entries and never persisted to disk. Object Explorer
   names are cached in `localStorage` (`src/lib/schemaCache.ts`) only when a connection has `distant: true`; non-distant
   connections leave no object names on disk (`tests/ui/results.spec.ts` checks this).
-* **Only UI preferences live in `localStorage`**: display settings (`lzs:theme`, `lzs:density`, `lzs:text-size`,
+* **Only UI preferences live in `localStorage`**: display settings (`lzs:theme`, `lzs:header`, `lzs:density`, `lzs:text-size`,
   `lzs:button-size`; defaults stored as no key at all so Reset leaves storage clean, migrating legacy
   `localzerosql.theme`), plus `localzerosql.editorFontSize`, `localzerosql.stackResults`, and
   `localzerosql.inlineMessages`.
 * **Display settings follow the owner's shared standard:** `src/palette.css` holds the shared theme tokens and system
   font stacks (byte-identical to ZipToContext and the owner's other apps); `src/index.css` maps `--surface-*`,
-  `--ink-*`, and `--border-*` onto them for Light, Dark, OLED, and High contrast, and `src/monacoSetup.ts` matches
-  all four themes in Monaco.
+  `--ink-*`, and `--border-*` onto them for Light, Dark, OLED, and High contrast. `src/looks.css` adds Terminal, Paper and
+  Fluent from md-notebook, and `src/monacoSetup.ts` matches all seven in Monaco.
+* **The command palette lists every action** (`commands()` in `App.tsx`): a new menu item or toolbar button is added there
+  too. `Ctrl+K`, `Ctrl+Shift+P` and `/` open it; inside Monaco only `Ctrl+Shift+P` does, because `Ctrl+K` starts chords.
+  DBA snippets moved to `Ctrl+K, Ctrl+X`.
 * **Keyboard shortcuts use `src/lib/hotkeys.ts`** (byte-identical to ZipToContext). `?` and `F1` open
   `ShortcutsDialog` (`STANDARD.help`); `QueryEditor.tsx` binds `F1` in Monaco so it opens `ShortcutsDialog` instead of
   Monaco's command palette. Keep `ShortcutsDialog` in step with `App.tsx`, `MenuBar.tsx`, and `QueryEditor.tsx`.

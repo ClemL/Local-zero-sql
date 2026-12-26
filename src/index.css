@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "./palette.css";
+@import "./looks.css";
+@import "./chrome.css";
 
 :root,
 :root[data-theme="dark"] {
@@ -151,6 +153,123 @@
   --scrollbar-thumb-hover: var(--contrast-text-muted);
 }
 
+:root[data-theme="terminal"] {
+  color-scheme: dark;
+  --font-sans: var(--font-mono);
+  --bg: var(--terminal-bg);
+  --surface: var(--terminal-surface);
+  --surface-2: var(--terminal-surface-2);
+  --text: var(--terminal-text);
+  --text-muted: var(--terminal-text-muted);
+  --accent: var(--terminal-accent);
+  --accent-contrast: var(--terminal-accent-contrast);
+  --accent-soft: var(--terminal-accent-soft);
+  --danger: var(--terminal-danger);
+  --warning: var(--terminal-warning);
+  --success: var(--terminal-success);
+  --selection: var(--terminal-selection);
+
+  --surface-950: var(--terminal-bg);
+  --surface-900: var(--terminal-surface);
+  --surface-850: var(--terminal-surface-2);
+  --surface-800: color-mix(in srgb, var(--terminal-surface-2) 70%, var(--terminal-border));
+  --surface-750: var(--terminal-border);
+  --surface-700: var(--terminal-border-strong);
+
+  --ink-50: var(--terminal-text);
+  --ink-100: var(--terminal-text);
+  --ink-200: color-mix(in srgb, var(--terminal-text) 85%, var(--terminal-text-muted));
+  --ink-300: var(--terminal-text-muted);
+  --ink-400: var(--terminal-text-muted);
+  --ink-500: color-mix(in srgb, var(--terminal-text-muted) 75%, var(--terminal-bg));
+
+  --border-subtle: var(--terminal-border);
+  --border-strong: var(--terminal-border-strong);
+  --scrollbar-thumb: var(--terminal-border);
+  --scrollbar-thumb-hover: var(--terminal-border-strong);
+}
+
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --bg: var(--paper-bg);
+  --surface: var(--paper-surface);
+  --surface-2: var(--paper-surface-2);
+  --text: var(--paper-text);
+  --text-muted: var(--paper-text-muted);
+  --accent: var(--paper-accent);
+  --accent-contrast: var(--paper-accent-contrast);
+  --accent-soft: var(--paper-accent-soft);
+  --danger: var(--paper-danger);
+  --warning: var(--paper-warning);
+  --success: var(--paper-success);
+  --selection: var(--paper-selection);
+
+  --surface-950: var(--paper-surface);
+  --surface-900: var(--paper-bg);
+  --surface-850: var(--paper-surface-2);
+  --surface-800: color-mix(in srgb, var(--paper-surface-2) 70%, var(--paper-border));
+  --surface-750: var(--paper-border);
+  --surface-700: var(--paper-border-strong);
+
+  --ink-50: var(--paper-text);
+  --ink-100: var(--paper-text);
+  --ink-200: color-mix(in srgb, var(--paper-text) 85%, var(--paper-text-muted));
+  --ink-300: var(--paper-text-muted);
+  --ink-400: var(--paper-text-muted);
+  --ink-500: color-mix(in srgb, var(--paper-text-muted) 75%, var(--paper-bg));
+
+  --border-subtle: var(--paper-border);
+  --border-strong: var(--paper-border-strong);
+  --scrollbar-thumb: var(--paper-border);
+  --scrollbar-thumb-hover: var(--paper-border-strong);
+}
+
+:root[data-theme="fluent"] {
+  color-scheme: dark;
+  --bg: var(--fluent-bg);
+  --surface: var(--fluent-surface);
+  --surface-2: var(--fluent-surface-2);
+  --text: var(--fluent-text);
+  --text-muted: var(--fluent-text-muted);
+  --accent: var(--fluent-accent);
+  --accent-contrast: var(--fluent-accent-contrast);
+  --accent-soft: var(--fluent-accent-soft);
+  --danger: var(--fluent-danger);
+  --warning: var(--fluent-warning);
+  --success: var(--fluent-success);
+  --selection: var(--fluent-selection);
+
+  --surface-950: var(--fluent-bg);
+  --surface-900: var(--fluent-surface);
+  --surface-850: var(--fluent-surface-2);
+  --surface-800: color-mix(in srgb, var(--fluent-surface-2) 70%, var(--fluent-border));
+  --surface-750: var(--fluent-border);
+  --surface-700: var(--fluent-border-strong);
+
+  --ink-50: var(--fluent-text);
+  --ink-100: var(--fluent-text);
+  --ink-200: color-mix(in srgb, var(--fluent-text) 85%, var(--fluent-text-muted));
+  --ink-300: var(--fluent-text-muted);
+  --ink-400: var(--fluent-text-muted);
+  --ink-500: color-mix(in srgb, var(--fluent-text-muted) 75%, var(--fluent-bg));
+
+  --border-subtle: var(--fluent-border);
+  --border-strong: var(--fluent-border-strong);
+  --scrollbar-thumb: var(--fluent-border);
+  --scrollbar-thumb-hover: var(--fluent-border-strong);
+}
+
+/* What chrome.css, the controls shared with the owner's other apps, reads. */
+:root {
+  --ui-bg: var(--bg);
+  --ui-panel: var(--surface);
+  --ui-border: var(--border-strong);
+  --ui-fg: var(--text);
+  --ui-dim: var(--text-muted);
+  --ui-accent: var(--accent);
+  --ui-hover: var(--surface-750);
+}
+
 :root[data-text="75"] { --text-scale: 0.75; }
 :root[data-text="90"] { --text-scale: 0.9; }
 :root[data-text="100"] { --text-scale: 1; }
@@ -210,36 +329,48 @@
 }
 
 /* Light-mode readability adjustments for semantic pastel badge text */
-:root[data-theme="light"] .text-sky-300,
-:root[data-theme="light"] .text-sky-400 {
-  color: var(--light-accent);
+:root:is([data-theme="light"], [data-theme="paper"]) .text-sky-300,
+:root:is([data-theme="light"], [data-theme="paper"]) .text-sky-400 {
+  color: var(--accent);
 }
-:root[data-theme="light"] .text-sky-200 {
+:root:is([data-theme="light"], [data-theme="paper"]) .text-sky-200 {
   color: #075985;
 }
-:root[data-theme="light"] .text-emerald-300,
-:root[data-theme="light"] .text-emerald-400 {
-  color: var(--light-success);
+:root:is([data-theme="light"], [data-theme="paper"]) .text-emerald-300,
+:root:is([data-theme="light"], [data-theme="paper"]) .text-emerald-400 {
+  color: var(--success);
 }
-:root[data-theme="light"] .text-emerald-200 {
+:root:is([data-theme="light"], [data-theme="paper"]) .text-emerald-200 {
   color: #065f46;
 }
-:root[data-theme="light"] .text-amber-300,
-:root[data-theme="light"] .text-amber-400 {
-  color: var(--light-warning);
+:root:is([data-theme="light"], [data-theme="paper"]) .text-amber-300,
+:root:is([data-theme="light"], [data-theme="paper"]) .text-amber-400 {
+  color: var(--warning);
 }
-:root[data-theme="light"] .text-amber-200 {
+:root:is([data-theme="light"], [data-theme="paper"]) .text-amber-200 {
   color: #713f12;
 }
-:root[data-theme="light"] .text-red-300,
-:root[data-theme="light"] .text-red-400 {
-  color: var(--light-danger);
+:root:is([data-theme="light"], [data-theme="paper"]) .text-red-300,
+:root:is([data-theme="light"], [data-theme="paper"]) .text-red-400 {
+  color: var(--danger);
 }
-:root[data-theme="light"] .text-red-200 {
+:root:is([data-theme="light"], [data-theme="paper"]) .text-red-200 {
   color: #991b1b;
 }
-:root[data-theme="light"] .text-red-100 {
+:root:is([data-theme="light"], [data-theme="paper"]) .text-red-100 {
   color: #7f1d1d;
+}
+
+/* md-notebook's looks bring their own accent, in place of the sky blue. */
+:root:is([data-theme="terminal"], [data-theme="fluent"]) :is(.text-sky-300, .text-sky-400) {
+  color: var(--accent);
+}
+:root:is([data-theme="terminal"], [data-theme="paper"], [data-theme="fluent"]) .bg-sky-600:not(:disabled) {
+  color: var(--accent-contrast);
+  background-color: var(--accent);
+}
+:root:is([data-theme="terminal"], [data-theme="paper"], [data-theme="fluent"]) .border-sky-400 {
+  border-color: var(--accent);
 }
 
 /* High contrast: 7:1 semantic colors and strong focus rings */
@@ -281,14 +412,15 @@
 
 .lzs-display-group {
   display: flex;
-  flex-direction: column;
-  gap: calc(5px * var(--density));
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(5px * var(--density)) 12px;
 }
 
 .lzs-display-legend {
-  font-weight: 600;
   font-size: calc(12px * var(--text-scale));
-  color: var(--text);
+  color: var(--text-muted);
 }
 
 .lzs-seg {
@@ -319,7 +451,13 @@
   background: var(--surface-750);
 }
 
-.lzs-btn[aria-pressed="true"],
+/* The choice in force is outlined, as in md-notebook's Display settings. */
+.lzs-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+
 .lzs-btn.lzs-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -336,18 +474,6 @@
   color: var(--text-muted);
   font-size: calc(12px * var(--text-scale));
   margin: 0;
-}
-
-.lzs-kbd {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: calc(11px * var(--text-scale));
-  line-height: 1.4;
 }
 
 .lzs-display-footer {
@@ -425,6 +551,52 @@
 .lzs-gear-btn:hover {
   background: var(--surface-800);
   color: var(--ink-50);
+}
+
+/* The search box, in the middle of the menu bar */
+/* Room above and below the search box, which is taller than a menu name. */
+nav[role="menubar"] {
+  height: auto;
+  min-height: 28px;
+}
+
+nav[role="menubar"] > button.omnibox {
+  flex: 0 1 380px;
+  align-self: center;
+  height: 20px;
+  margin: 0 auto;
+  padding: 0 8px;
+  font-size: calc(12px * var(--text-scale));
+  border-radius: 4px;
+}
+
+nav[role="menubar"] > button.omnibox kbd {
+  font-size: calc(10px * var(--text-scale));
+  border-bottom-width: 1px;
+}
+
+/* Header: Compact drops the app's name and key hint, and slims the bar */
+:root[data-header="compact"] .lzs-brand,
+:root[data-header="compact"] .lzs-bar kbd {
+  display: none;
+}
+:root[data-header="compact"] .lzs-bar {
+  height: 34px;
+}
+
+/* At the window's least width the name gives its room to the buttons, which would overlap */
+@media (max-width: 1100px) {
+  .lzs-brand span {
+    display: none;
+  }
+}
+
+/* On the filled Execute button the key takes the button's own colours */
+.lzs-bar kbd {
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+  opacity: 0.8;
 }
 
 /* Crisp IDE scrollbars */

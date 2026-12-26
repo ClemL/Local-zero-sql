@@ -39,6 +39,7 @@ interface QueryEditorProps {
   onOpenSqlFile: () => void;
   onSaveSqlFile: () => void;
   onOpenSnippets: () => void;
+  onOpenPalette: () => void;
   onOpenShortcuts: () => void;
 }
 
@@ -62,6 +63,7 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       onOpenSqlFile,
       onSaveSqlFile,
       onOpenSnippets,
+      onOpenPalette,
       onOpenShortcuts,
     },
     ref
@@ -99,6 +101,9 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
 
     const onOpenSnippetsRef = useRef(onOpenSnippets);
     onOpenSnippetsRef.current = onOpenSnippets;
+
+    const onOpenPaletteRef = useRef(onOpenPalette);
+    onOpenPaletteRef.current = onOpenPalette;
 
     const onOpenShortcutsRef = useRef(onOpenShortcuts);
     onOpenShortcutsRef.current = onOpenShortcuts;
@@ -198,6 +203,16 @@ export const QueryEditor = forwardRef<QueryEditorHandle, QueryEditorProps>(
       });
       editor.addCommand(
         monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP,
+        () => {
+          onOpenPaletteRef.current();
+        }
+      );
+      // Ctrl+K starts the comment keys here, as in SSMS; Ctrl+K, Ctrl+X is its Insert Snippet
+      editor.addCommand(
+        monaco.KeyMod.chord(
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK,
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyX
+        ),
         () => {
           onOpenSnippetsRef.current();
         }

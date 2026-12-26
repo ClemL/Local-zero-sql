@@ -93,7 +93,7 @@ test("plan, explorer and tools", async ({ browser }) => {
   const side = (await page.locator("aside").first().boundingBox())!;
   await shot(page, "object-explorer", { clip: { x: 0, y: 0, width: side.width, height: 560 } });
 
-  await page.getByTitle("DBA Diagnostic Snippets (Ctrl+Shift+P)").click();
+  await page.getByTitle("DBA Diagnostic Snippets (Ctrl+K, Ctrl+X in the editor)").click();
   await page.waitForTimeout(500);
   await shot(page, "snippets");
   await page.keyboard.press("Escape");

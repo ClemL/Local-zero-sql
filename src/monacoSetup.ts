@@ -1,6 +1,6 @@
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
-import type { SchemaAutocompleteSnapshot } from "./types";
+import type { SchemaAutocompleteSnapshot, ShownTheme } from "./types";
 
 let initialized = false;
 
@@ -86,20 +86,11 @@ export function updateSchemaAutocomplete(
   currentSchemaSnapshot = snapshot;
 }
 
-export function monacoThemeName(theme: "dark" | "light" | "oled" | "contrast"): string {
-  switch (theme) {
-    case "light":
-      return "localzerosql-light";
-    case "oled":
-      return "localzerosql-oled";
-    case "contrast":
-      return "localzerosql-contrast";
-    default:
-      return "localzerosql-dark";
-  }
+export function monacoThemeName(theme: ShownTheme): string {
+  return `localzerosql-${theme}`;
 }
 
-export function applyMonacoTheme(theme: "dark" | "light" | "oled" | "contrast"): void {
+export function applyMonacoTheme(theme: ShownTheme): void {
   ensureMonacoConfigured();
   monaco.editor.setTheme(monacoThemeName(theme));
 }
@@ -241,6 +232,100 @@ export function ensureMonacoConfigured(): void {
       "editorSuggestWidget.background": "#ffffff",
       "editorSuggestWidget.border": "#000000",
       "editorSuggestWidget.selectedBackground": "#dfe7f7",
+    },
+  });
+
+  // md-notebook's looks, from looks.css
+  monaco.editor.defineTheme("localzerosql-terminal", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "7cc4ff", fontStyle: "bold" },
+      { token: "operator.sql", foreground: "8b97a8" },
+      { token: "string.sql", foreground: "8ce0a6" },
+      { token: "number", foreground: "e0c04a" },
+      { token: "comment", foreground: "8b97a8", fontStyle: "italic" },
+      { token: "predefined.sql", foreground: "d8a6ff" },
+      { token: "identifier", foreground: "d7dee8" },
+    ],
+    colors: {
+      "editor.background": "#0f1115",
+      "editor.foreground": "#d7dee8",
+      "editorLineNumber.foreground": "#8b97a8",
+      "editorLineNumber.activeForeground": "#d7dee8",
+      "editor.lineHighlightBackground": "#1b2028",
+      "editor.selectionBackground": "#24496a",
+      "editor.inactiveSelectionBackground": "#24496a80",
+      "editorCursor.foreground": "#7cc4ff",
+      "editorIndentGuide.background1": "#2a313c",
+      "editorIndentGuide.activeBackground1": "#3a4350",
+      "editorWidget.background": "#161a21",
+      "editorWidget.border": "#3a4350",
+      "editorSuggestWidget.background": "#161a21",
+      "editorSuggestWidget.border": "#3a4350",
+      "editorSuggestWidget.selectedBackground": "#1d3a52",
+    },
+  });
+
+  monaco.editor.defineTheme("localzerosql-paper", {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "9a4a24", fontStyle: "bold" },
+      { token: "operator.sql", foreground: "6c665b" },
+      { token: "string.sql", foreground: "1f6a35" },
+      { token: "number", foreground: "7d5a00" },
+      { token: "comment", foreground: "6c665b", fontStyle: "italic" },
+      { token: "predefined.sql", foreground: "7a3e8c" },
+      { token: "identifier", foreground: "2a2724" },
+    ],
+    colors: {
+      "editor.background": "#fffdf8",
+      "editor.foreground": "#2a2724",
+      "editorLineNumber.foreground": "#6c665b",
+      "editorLineNumber.activeForeground": "#2a2724",
+      "editor.lineHighlightBackground": "#f3efe6",
+      "editor.selectionBackground": "#eed8c8",
+      "editor.inactiveSelectionBackground": "#eed8c880",
+      "editorCursor.foreground": "#9a4a24",
+      "editorIndentGuide.background1": "#e6e0d2",
+      "editorIndentGuide.activeBackground1": "#d3cbb8",
+      "editorWidget.background": "#fffdf8",
+      "editorWidget.border": "#d3cbb8",
+      "editorSuggestWidget.background": "#fffdf8",
+      "editorSuggestWidget.border": "#d3cbb8",
+      "editorSuggestWidget.selectedBackground": "#f3e2d6",
+    },
+  });
+
+  monaco.editor.defineTheme("localzerosql-fluent", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "9a9ef7", fontStyle: "bold" },
+      { token: "operator.sql", foreground: "adadad" },
+      { token: "string.sql", foreground: "6ccb8a" },
+      { token: "number", foreground: "e0c04a" },
+      { token: "comment", foreground: "adadad", fontStyle: "italic" },
+      { token: "predefined.sql", foreground: "e5a3d8" },
+      { token: "identifier", foreground: "e8e8e8" },
+    ],
+    colors: {
+      "editor.background": "#1f1f1f",
+      "editor.foreground": "#e8e8e8",
+      "editorLineNumber.foreground": "#adadad",
+      "editorLineNumber.activeForeground": "#e8e8e8",
+      "editor.lineHighlightBackground": "#2f2f2f",
+      "editor.selectionBackground": "#41437f",
+      "editor.inactiveSelectionBackground": "#41437f80",
+      "editorCursor.foreground": "#9a9ef7",
+      "editorIndentGuide.background1": "#3a3a3a",
+      "editorIndentGuide.activeBackground1": "#474747",
+      "editorWidget.background": "#292929",
+      "editorWidget.border": "#474747",
+      "editorSuggestWidget.background": "#292929",
+      "editorSuggestWidget.border": "#474747",
+      "editorSuggestWidget.selectedBackground": "#35376b",
     },
   });
 

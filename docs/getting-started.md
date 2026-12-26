@@ -74,6 +74,11 @@ loaded. Press **F5** or **Ctrl+Enter** to run the selection, or the whole tab if
 Each result set gets a tab in the grid. Sort and filter the rows, resize columns (double-click to fit), and
 copy as TSV, Markdown or an `IN (...)` list. **Messages** shows row counts, `PRINT` output and errors.
 
+## Finding a command
+
+Press **Ctrl+Shift+P**, or the search box in the menu bar, and type part of a command's name: *plan*, *cancel*,
+*theme*. Each command shows its key. **F1** lists every shortcut, and **Ctrl+K, Ctrl+X** opens the DBA snippets.
+
 ## Safety in your first week
 
 - **Read-Only** (the shield button) blocks `UPDATE`, `DELETE`, `INSERT`, `DROP` and other writes before
