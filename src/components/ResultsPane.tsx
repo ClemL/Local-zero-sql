@@ -1448,7 +1448,7 @@ export function ResultsPane({
           ) : !error ? (
             <div className="h-full flex items-center justify-center text-ink-500 font-sans text-xs">
               Execute a T-SQL query (F5 / Ctrl+Enter), inspect an Estimated Plan
-              (Ctrl+L), or open DBA Snippets (Ctrl+Shift+P).
+              (Ctrl+L), or press Ctrl+Shift+P for every command and the DBA snippets.
             </div>
           ) : null}
         </div>

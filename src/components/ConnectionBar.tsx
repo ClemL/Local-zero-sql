@@ -24,6 +24,7 @@ import {
   Square,
   Sun,
 } from "lucide-react";
+import { isDarkTheme } from "../lib/display";
 import type {
   DatabaseNode,
   EnvironmentKind,
@@ -149,7 +150,7 @@ export function ConnectionBar({
         }`}
       />
 
-      <div className="h-11 px-2.5 flex items-center justify-between gap-2">
+      <div className="lzs-bar h-11 px-2.5 flex items-center justify-between gap-2">
         {/* Left: Sidebar toggle, branding, connection & database selectors */}
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -163,7 +164,7 @@ export function ConnectionBar({
             <PanelLeft className="w-4 h-4" />
           </button>
 
-          <div className="flex items-center gap-1.5 pr-2 border-r border-border-subtle">
+          <div className="lzs-brand flex items-center gap-1.5 pr-2 border-r border-border-subtle">
             <Database className="w-4 h-4 text-sky-400 shrink-0" />
             <span className="font-semibold text-[13px] tracking-tight text-ink-50 whitespace-nowrap">
               LocalZeroSQL
@@ -279,7 +280,7 @@ export function ConnectionBar({
             <button
               type="button"
               onClick={onOpenSnippets}
-              title="DBA Diagnostic Snippets (Ctrl+Shift+P)"
+              title="DBA Diagnostic Snippets (Ctrl+K, Ctrl+X in the editor)"
               className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-surface-800 text-ink-300 hover:text-ink-100 transition-colors"
             >
               <Command className="w-3.5 h-3.5" />
@@ -501,7 +502,7 @@ export function ConnectionBar({
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Execute</span>
-              <kbd className="hidden sm:inline text-[10px] opacity-75 font-mono ml-0.5">
+              <kbd className="ml-0.5">
                 F5
               </kbd>
             </button>
@@ -512,13 +513,13 @@ export function ConnectionBar({
             type="button"
             onClick={onToggleTheme}
             title={
-              theme === "dark" || theme === "oled"
+              isDarkTheme(theme)
                 ? "Switch to Light Mode"
                 : "Switch to Dark Mode"
             }
             className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-surface-800 border border-border-subtle text-ink-300 hover:text-ink-50 transition-colors"
           >
-            {theme === "dark" || theme === "oled" ? (
+            {isDarkTheme(theme) ? (
               <Sun className="w-3.5 h-3.5 text-amber-300" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-sky-600" />

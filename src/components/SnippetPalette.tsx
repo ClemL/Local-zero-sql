@@ -293,8 +293,8 @@ export function SnippetPalette({
             placeholder="Search built-in SQL Server / Azure SQL DBA snippets..."
             className="flex-1 bg-transparent text-xs text-ink-50 placeholder:text-ink-400 focus:outline-none"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-800 text-ink-400 border border-border-subtle">
-            ESC
+          <kbd>
+            Esc
           </kbd>
           <button
             type="button"

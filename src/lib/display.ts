@@ -1,5 +1,5 @@
 /**
- * Display settings: the theme, density, text size and button size shared across the owner's apps,
+ * Display settings: the theme, header, density, text size and button size shared across the owner's apps,
  * with the same ids, labels and order. public/boot.js applies the saved choices before first paint
  * from the same keys; keep its allowlists in step with these.
  */
@@ -9,6 +9,14 @@ export const THEMES = [
   { id: "dark", label: "Dark", tip: "Light text on a dark background" },
   { id: "oled", label: "OLED", tip: "True black for AMOLED screens, with dimmed text" },
   { id: "contrast", label: "High contrast", tip: "Black on white, strong borders and focus rings" },
+  { id: "terminal", label: "Terminal", tip: "md-notebook's original: blue-black with fixed-width type" },
+  { id: "paper", label: "Paper", tip: "Warm paper with a rust accent" },
+  { id: "fluent", label: "Fluent", tip: "Neutral gray with a violet accent, as in Teams" },
+] as const;
+
+export const HEADERS = [
+  { id: "standard", label: "Standard", tip: "The app's name and every control at full size" },
+  { id: "compact", label: "Compact", tip: "A slimmer bar with the connection and the buttons only" },
 ] as const;
 
 export const DENSITIES = [
@@ -38,23 +46,27 @@ export const BUTTON_SIZES = [
 
 export type ThemeId = (typeof THEMES)[number]["id"];
 export type ShownTheme = Exclude<ThemeId, "system">;
+export type HeaderId = (typeof HEADERS)[number]["id"];
 export type DensityId = (typeof DENSITIES)[number]["id"];
 export type TextSizeId = (typeof TEXT_SIZES)[number]["id"];
 export type ButtonSizeId = (typeof BUTTON_SIZES)[number]["id"];
 
 export const DEFAULT_THEME: ThemeId = "system";
+export const DEFAULT_HEADER: HeaderId = "standard";
 export const DEFAULT_DENSITY: DensityId = "normal";
 export const DEFAULT_TEXT_SIZE: TextSizeId = "100";
 export const DEFAULT_BUTTON_SIZE: ButtonSizeId = "auto";
 
 export const THEME_KEY = "lzs:theme";
 export const LEGACY_THEME_KEY = "localzerosql.theme";
+export const HEADER_KEY = "lzs:header";
 export const DENSITY_KEY = "lzs:density";
 export const TEXT_SIZE_KEY = "lzs:text-size";
 export const BUTTON_SIZE_KEY = "lzs:button-size";
 
 export interface Display {
   theme: ThemeId;
+  header: HeaderId;
   density: DensityId;
   text: TextSizeId;
   buttons: ButtonSizeId;
@@ -62,6 +74,7 @@ export interface Display {
 
 export const DEFAULTS: Display = {
   theme: DEFAULT_THEME,
+  header: DEFAULT_HEADER,
   density: DEFAULT_DENSITY,
   text: DEFAULT_TEXT_SIZE,
   buttons: DEFAULT_BUTTON_SIZE,
@@ -71,6 +84,10 @@ const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 export function isThemeId(value: unknown): value is ThemeId {
   return THEMES.some((t) => t.id === value);
+}
+
+export function isHeaderId(value: unknown): value is HeaderId {
+  return HEADERS.some((h) => h.id === value);
 }
 
 export function isDensityId(value: unknown): value is DensityId {
@@ -100,7 +117,7 @@ export function shownTheme(theme: ThemeId, prefersDark = prefersDarkScheme()): S
 }
 
 export function isDarkTheme(theme: ShownTheme): boolean {
-  return theme === "dark" || theme === "oled";
+  return theme === "dark" || theme === "oled" || theme === "terminal" || theme === "fluent";
 }
 
 function readStorage(key: string): string | null {
@@ -135,11 +152,13 @@ export function loadDisplay(): Display {
       }
     }
   }
+  const rawHeader = readStorage(HEADER_KEY);
   const rawDensity = readStorage(DENSITY_KEY);
   const rawText = readStorage(TEXT_SIZE_KEY);
   const rawButtons = readStorage(BUTTON_SIZE_KEY);
   return {
     theme: isThemeId(rawTheme) ? rawTheme : DEFAULT_THEME,
+    header: isHeaderId(rawHeader) ? rawHeader : DEFAULT_HEADER,
     density: isDensityId(rawDensity) ? rawDensity : DEFAULT_DENSITY,
     text: isTextSizeId(rawText) ? rawText : DEFAULT_TEXT_SIZE,
     buttons: isButtonSizeId(rawButtons) ? rawButtons : DEFAULT_BUTTON_SIZE,
@@ -148,6 +167,7 @@ export function loadDisplay(): Display {
 
 export function saveDisplay(display: Display): void {
   writeStorage(THEME_KEY, display.theme, DEFAULT_THEME);
+  writeStorage(HEADER_KEY, display.header, DEFAULT_HEADER);
   writeStorage(DENSITY_KEY, display.density, DEFAULT_DENSITY);
   writeStorage(TEXT_SIZE_KEY, display.text, DEFAULT_TEXT_SIZE);
   writeStorage(BUTTON_SIZE_KEY, display.buttons, DEFAULT_BUTTON_SIZE);
@@ -159,21 +179,22 @@ export function saveDisplay(display: Display): void {
 }
 
 /**
- * Sets `data-theme` (always the resolved theme, so CSS and Monaco stay in sync), `data-density`,
- * `data-text`, and `data-buttons` on `<html>`. Defaults omit their attribute (except `data-theme`).
+ * Sets `data-theme` (always the resolved theme, so CSS and Monaco stay in sync), `data-header`,
+ * `data-density`, `data-text`, and `data-buttons` on `<html>`. Defaults omit their attribute (except `data-theme`).
  */
 export function applyDisplay(display: Display, prefersDark = prefersDarkScheme()): ShownTheme {
   const shown = shownTheme(display.theme, prefersDark);
   if (typeof document === "undefined") return shown;
   const root = document.documentElement;
   root.setAttribute("data-theme", shown);
-  root.classList.toggle("light", shown === "light" || shown === "contrast");
-  root.classList.toggle("dark", shown === "dark" || shown === "oled");
+  root.classList.toggle("light", !isDarkTheme(shown));
+  root.classList.toggle("dark", isDarkTheme(shown));
 
   const setOrRemove = (name: string, value: string, fallback: string) => {
     if (value === fallback) root.removeAttribute(name);
     else root.setAttribute(name, value);
   };
+  setOrRemove("data-header", display.header, DEFAULT_HEADER);
   setOrRemove("data-density", display.density, DEFAULT_DENSITY);
   setOrRemove("data-text", display.text, DEFAULT_TEXT_SIZE);
   setOrRemove("data-buttons", display.buttons, DEFAULT_BUTTON_SIZE);

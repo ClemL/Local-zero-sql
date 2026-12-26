@@ -10,15 +10,17 @@
     var legacy = g("localzerosql.theme");
     if (legacy === "light" || legacy === "dark") t = legacy;
   }
-  var n = g("lzs:density"), z = g("lzs:text-size"), b = g("lzs:button-size");
+  var h = g("lzs:header"), n = g("lzs:density"), z = g("lzs:text-size"), b = g("lzs:button-size");
   var prefersDark = false;
   try {
     prefersDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   } catch (e) {}
-  var shown = ["light", "dark", "oled", "contrast"].indexOf(t) >= 0 ? t : (prefersDark ? "dark" : "light");
+  var shown = ["light", "dark", "oled", "contrast", "terminal", "paper", "fluent"].indexOf(t) >= 0 ? t : (prefersDark ? "dark" : "light");
   d.setAttribute("data-theme", shown);
-  d.classList.toggle("light", shown === "light" || shown === "contrast");
-  d.classList.toggle("dark", shown === "dark" || shown === "oled");
+  var light = shown === "light" || shown === "contrast" || shown === "paper";
+  d.classList.toggle("light", light);
+  d.classList.toggle("dark", !light);
+  if (h === "compact") d.setAttribute("data-header", h);
   if (["compact", "cozy"].indexOf(n) >= 0) d.setAttribute("data-density", n);
   if (["75", "90", "115", "130"].indexOf(z) >= 0) d.setAttribute("data-text", z);
   if (["medium", "small"].indexOf(b) >= 0) d.setAttribute("data-buttons", b);

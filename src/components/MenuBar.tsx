@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { PaletteButton } from "./CommandPalette";
 
 export interface MenuItem {
   label: string;
@@ -22,6 +23,7 @@ interface MenuBarProps {
   menus: Menu[];
   /** While a dialog is open, its keys are its own. */
   suspended: boolean;
+  onOpenPalette: () => void;
   onOpenDisplaySettings?: () => void;
 }
 
@@ -40,7 +42,7 @@ function UnderlinedLabel({ label, accessKey }: { label: string; accessKey: strin
  * File, Query and Tools. Focus stays where it was while a menu is open, so the editor keeps its selection and
  * the commands act on it; keys are caught on the window instead.
  */
-export function MenuBar({ menus, suspended, onOpenDisplaySettings }: MenuBarProps) {
+export function MenuBar({ menus, suspended, onOpenPalette, onOpenDisplaySettings }: MenuBarProps) {
   const [open, setOpen] = useState<{ menu: number; item: number } | null>(null);
 
   const run = (item: MenuItem) => {
@@ -158,13 +160,20 @@ export function MenuBar({ menus, suspended, onOpenDisplaySettings }: MenuBarProp
           </div>
         );
       })}
+      <PaletteButton
+        hotkey="Ctrl+Shift+P"
+        onOpen={() => {
+          setOpen(null);
+          onOpenPalette();
+        }}
+      />
       {onOpenDisplaySettings && (
         <button
           type="button"
-          className="ml-auto lzs-gear-btn"
+          className="lzs-gear-btn"
           aria-label="Display settings"
           aria-haspopup="dialog"
-          title="Theme, density, text size, button size, this screen and the keyboard shortcuts"
+          title="Theme, header, density, text size, button size, this screen and the keyboard shortcuts"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => {
             setOpen(null);

@@ -4,6 +4,7 @@ import {
   BUTTON_SIZES,
   DEFAULTS,
   DENSITIES,
+  HEADERS,
   TEXT_SIZES,
   THEMES,
   type Display,
@@ -24,7 +25,7 @@ function screenText(): string {
 
 /**
  * Core Display settings in the owner's standard order:
- * Theme, Density, Text size, Button size, This screen, Keyboard shortcuts, Reset display settings.
+ * Theme, Header, Density, Text size, Button size, This screen, Keyboard shortcuts, Reset display settings.
  */
 export function DisplaySettingsDialog({
   display,
@@ -93,7 +94,8 @@ export function DisplaySettingsDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4"
+      // Under the gear that opens it, like a menu, so a change shows on the app behind it
+      className="fixed inset-0 z-50 flex items-start justify-end px-2 pb-2 pt-8"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -102,7 +104,7 @@ export function DisplaySettingsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="lzs-display-title"
-        className="w-full max-w-md rounded-lg bg-surface-900 border border-border-strong shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-full rounded-lg bg-surface-900 border border-border-strong shadow-2xl overflow-y-auto"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between bg-surface-850">
@@ -122,6 +124,7 @@ export function DisplaySettingsDialog({
 
         <div className="lzs-display-body">
           {group("Theme", THEMES, display.theme, (theme) => onChange({ ...display, theme }), firstRef)}
+          {group("Header", HEADERS, display.header, (header) => onChange({ ...display, header }))}
           {group("Density", DENSITIES, display.density, (density) => onChange({ ...display, density }))}
           {group("Text size", TEXT_SIZES, display.text, (text) => onChange({ ...display, text }))}
           {group("Button size", BUTTON_SIZES, display.buttons, (buttons) => onChange({ ...display, buttons }))}
@@ -141,7 +144,7 @@ export function DisplaySettingsDialog({
               onClick={onOpenShortcuts}
             >
               <span>Keyboard shortcuts…</span>
-              <kbd className="lzs-kbd">{helpKeys}</kbd>
+              <kbd >{helpKeys}</kbd>
             </button>
           </div>
 
