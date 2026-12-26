@@ -18,7 +18,7 @@ The pictures were taken from the app's frontend with the database replaced by ma
 - [Object Explorer](#object-explorer)
 - [DBA snippets and history](#dba-snippets-and-history)
 - [Keyboard shortcuts](#keyboard-shortcuts)
-- [Themes](#themes)
+- [Display settings and themes](#display-settings-and-themes)
 - [Security](#security)
 
 ---
@@ -144,7 +144,7 @@ for its columns, types, keys and indexes. **▶ 1000** scripts a `SELECT TOP (10
 
 ## DBA snippets and history
 
-**Ctrl+Shift+P** opens built-in diagnostic queries, which work offline: active requests, blocking chains,
+**Ctrl+K, Ctrl+X** opens built-in diagnostic queries, which work offline: active requests, blocking chains,
 the largest tables, missing-index recommendations, index fragmentation, the most expensive cached queries,
 open transactions and a safe transaction template. Insert one or open it in a new tab.
 
@@ -165,7 +165,9 @@ one-click reopen. It lives in memory only and is never written to disk.
 | **F5** or **Ctrl+Enter** | Run the selection, or the whole tab |
 | **Shift+F5**, or **Ctrl+C** while a query runs | Cancel the running query |
 | **Ctrl+L** | Estimated plan |
-| **Ctrl+Shift+P** | DBA snippets |
+| **Ctrl+Shift+P** | Command palette: run any action by name. Outside the editor, also **Ctrl+K** or **/** |
+| **Ctrl+K, Ctrl+X** | DBA snippets |
+| **F1**, or **?** outside the editor | Keyboard shortcuts |
 | **Ctrl+R** | Show or hide results |
 | **Ctrl+O** / **Ctrl+S** | Open / save a `.sql` file |
 | **Ctrl+N** / **Ctrl+W** | New / close a tab |
@@ -174,10 +176,11 @@ one-click reopen. It lives in memory only and is never written to disk.
 | **Ctrl+C** (in the grid) | Copy the selected cells or rows, separated by commas |
 | **Ctrl+Shift+C** (in the grid) | The same, with the column names first |
 
-## Themes
+## Display settings and themes
 
-Dark is the default; the sun button switches to Light, for the window and the editor alike, and the choice
-is remembered.
+The gear at the end of the menu bar holds the theme (System, Light, Dark, OLED, High contrast, Terminal,
+Paper, Fluent), for the window and the editor alike, the header (Standard or Compact), density, text size,
+button size and the keyboard shortcuts. Choices are remembered on this PC.
 
 ![The workspace in the Light theme](images/theme-light.png)
 

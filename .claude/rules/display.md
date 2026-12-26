@@ -20,7 +20,7 @@ paths:
   Cozy) and `:root[data-buttons="small"]` (24px WCAG 2.2 minimum target) outrank density, Tailwind height utilities,
   and coarse-pointer rules.
 - **Display settings apply before first paint** via `public/boot.js` (loaded synchronously in `index.html`, no inline
-  script because Tauri's CSP sets `script-src 'self'`). Keep its storage keys (`lzs:theme`, `lzs:density`,
+  script because Tauri's CSP sets `script-src 'self'`). Keep its storage keys (`lzs:theme`, `lzs:header`, `lzs:density`,
   `lzs:text-size`, `lzs:button-size`, plus legacy `localzerosql.theme` migration) and allowlists in step with
   `src/lib/display.ts`.
 - **Light, Dark, OLED, and High contrast take their colours from `src/palette.css`**, shared verbatim with ZipToContext
@@ -28,4 +28,4 @@ paths:
   a colour in `src/palette.css` for this app alone. System resolves to `light` or `dark` via `prefers-color-scheme` and
   stays subscribed to scheme changes while active.
 - **Monaco themes live in `src/monacoSetup.ts`** (`localzerosql-dark`, `localzerosql-light`, `localzerosql-oled`,
-  `localzerosql-contrast`) using explicit 6-digit hex matching `src/palette.css`.
+  `localzerosql-contrast`, `localzerosql-terminal`, `localzerosql-paper`, `localzerosql-fluent`) using explicit 6-digit hex matching `src/palette.css` and `src/looks.css`.

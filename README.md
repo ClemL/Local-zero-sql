@@ -164,7 +164,9 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - `F5` or `Ctrl+Enter`: Execute selected SQL text (or full tab if no selection)
 - `Shift+F5` or `Ctrl+C` (while a query runs): Cancel active query
 - `Ctrl+L`: Show Estimated Execution Plan (`SET SHOWPLAN_XML ON`, without executing)
-- `Ctrl+Shift+P`: Open built-in DBA Diagnostic Snippet Palette
+- `Ctrl+Shift+P`: Open the command palette, which runs any action by name (outside the editor, also `Ctrl+K` or `/`)
+- `Ctrl+K, Ctrl+X`: Open built-in DBA Diagnostic Snippet Palette
+- `F1` or `?`: List the keyboard shortcuts (inside the editor, `F1`)
 - `Ctrl+R`: Toggle Results pane visibility
 - `Ctrl+O` / `Ctrl+S`: Open / save local `.sql` script files
 - `Ctrl+N` / `Ctrl+W`: New / close query tab
@@ -174,7 +176,7 @@ Runs `docs/capture` with Playwright against the built frontend, with the Tauri h
 - `Ctrl+Shift+C` (in results grid): The same, with the column names as the first line
 
 ## Productivity & Safety Features
-- **Dark & Light Themes:** Instant toggle between Dark Mode (default) and Light Mode across both the UI shell and Monaco Editor, persisted locally.
+- **Display settings:** The gear at the menu bar's end holds the theme (System, Light, Dark, OLED, High contrast, Terminal, Paper, Fluent) for the window and Monaco alike, the header (Standard or Compact), density, text size and button size, persisted locally.
 - **Database Switcher & Pinned Sessions:** Switch `Initial Catalog` per tab from `sys.databases`, or pin a dedicated `SqlConnection` per tab for `#temp` tables and explicit `BEGIN TRAN` / `ROLLBACK` / `COMMIT` with a live `OPEN TRAN (@@TRANCOUNT)` warning badge.
 - **Clear Entra Token Cache:** The key button signs Entra ID accounts out of the app and drops pooled and pinned Entra connections, so the next connection uses your current groups and roles.
 - **Editor Diagnostics & Snippets:** SQL Server error line numbers render as red squiggly markers in Monaco and are clickable in the Messages tab; live ticking timer tracks running queries; built-in offline DBA snippet palette covers active queries, blocking chains, table sizes, missing indexes, and fragmentation.

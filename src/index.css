@@ -554,6 +554,12 @@
 }
 
 /* The search box, in the middle of the menu bar */
+/* Room above and below the search box, which is taller than a menu name. */
+nav[role="menubar"] {
+  height: auto;
+  min-height: 28px;
+}
+
 nav[role="menubar"] > button.omnibox {
   flex: 0 1 380px;
   align-self: center;
